@@ -1,0 +1,106 @@
+from fakes import FakeLLM
+from reviewer.config import Settings
+from reviewer.github_client import ChangedFile
+from reviewer.pipeline import ReviewPipeline, estimate_tokens
+from reviewer.schemas import Category, FileReview, PullRequestContext, ReviewFinding, Severity
+
+PATCH = """@@ -1,2 +1,4 @@
+ def divide(a, b):
+-    return a / b
++    if b == 0:
++        return None
++    return a / b"""
+
+
+class FakeGitHub:
+    """In-memory GitHub double capturing posted artifacts."""
+
+    def __init__(self, files, existing_bodies=None):
+        self._files = files
+        self._existing = existing_bodies or []
+        self.posted_comments = None
+        self.summary_body = None
+
+    def get_pull(self, owner, repo, number):
+        return PullRequestContext(
+            owner=owner, repo=repo, number=number, title="t", description="d",
+            base_sha="b", head_sha="h",
+        )
+
+    def list_files(self, owner, repo, number):
+        return self._files
+
+    def list_review_comment_bodies(self, owner, repo, number):
+        return self._existing
+
+    def post_review(self, owner, repo, number, head_sha, comments, body=""):
+        self.posted_comments = comments
+
+    def upsert_summary_comment(self, owner, repo, number, body, marker):
+        self.summary_body = body
+
+
+def _settings():
+    return Settings(ANTHROPIC_API_KEY="k", GITHUB_TOKEN="t")
+
+
+def _finding(line=2, title="Silent None"):
+    return ReviewFinding(
+        line=line, severity=Severity.MAJOR, category=Category.BUG,
+        title=title, body="Returning None hides the error.",
+    )
+
+
+def test_estimate_tokens():
+    assert estimate_tokens("abcd" * 10) == 10
+
+
+def test_pipeline_posts_inline_and_summary():
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    gh = FakeGitHub(files)
+    llm = FakeLLM(reviews={"calc.py": FileReview(filename="calc.py", summary="guards", findings=[_finding()])})
+    result = ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+
+    assert result.total_findings == 1
+    assert gh.posted_comments and gh.posted_comments[0].line == 2
+    assert "AI Code Review" in gh.summary_body
+    assert llm.reviewed == ["calc.py"]
+
+
+def test_pipeline_skips_binary_and_filtered():
+    files = [
+        ChangedFile(filename="logo.png", patch=None, status="added"),
+        ChangedFile(filename="poetry.lock", patch=PATCH, status="modified"),
+    ]
+    gh = FakeGitHub(files)
+    llm = FakeLLM()
+    result = ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+
+    assert "logo.png" in result.skipped_files
+    assert "poetry.lock" in result.skipped_files
+    assert llm.reviewed == []
+
+
+def test_pipeline_dedups_existing_findings():
+    from reviewer.formatting import format_comment_body
+
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    finding = _finding()
+    existing_body = format_comment_body("calc.py", finding)
+    gh = FakeGitHub(files, existing_bodies=[existing_body])
+    llm = FakeLLM(reviews={"calc.py": FileReview(filename="calc.py", findings=[finding])})
+
+    result = ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+    # Finding already posted previously -> no new inline comment.
+    assert not gh.posted_comments
+    assert result.file_reviews[0].findings == []
+
+
+def test_pipeline_drops_unanchored_findings():
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    # Line 999 is not in the diff and far from any commentable line.
+    llm = FakeLLM(reviews={"calc.py": FileReview(filename="calc.py", findings=[_finding(line=999)])})
+    gh = FakeGitHub(files)
+
+    result = ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+    assert result.total_findings == 0
