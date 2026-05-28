@@ -14,7 +14,6 @@ keywords = ["code-review", "claude", "anthropic", "github", "llm", "mlops"]
 
 dependencies = [
     "anthropic>=0.40.0",
-    "PyGithub>=2.5.0",
     "unidiff>=0.7.5",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
