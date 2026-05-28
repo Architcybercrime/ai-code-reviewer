@@ -67,6 +67,16 @@ def test_pipeline_posts_inline_and_summary():
     assert llm.reviewed == ["calc.py"]
 
 
+def test_pipeline_reviews_first_file_before_fanout():
+    files = [ChangedFile(filename=f"f{i}.py", patch=PATCH, status="modified") for i in range(4)]
+    gh = FakeGitHub(files)
+    llm = FakeLLM()
+    ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+    # First (cache-warming) review is the first eligible file; all files reviewed.
+    assert llm.reviewed[0] == "f0.py"
+    assert set(llm.reviewed) == {"f0.py", "f1.py", "f2.py", "f3.py"}
+
+
 def test_pipeline_skips_binary_and_filtered():
     files = [
         ChangedFile(filename="logo.png", patch=None, status="added"),

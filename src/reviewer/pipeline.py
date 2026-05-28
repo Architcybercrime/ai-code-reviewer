@@ -125,10 +125,21 @@ class ReviewPipeline:
         def _review(parsed: ParsedFile) -> tuple[FileReview, TokenUsage]:
             return self._llm.review_file(pr, parsed)
 
-        with ThreadPoolExecutor(max_workers=self._settings.concurrency) as pool:
-            for review, file_usage in pool.map(_review, parsed_files):
-                reviews.append(review)
-                usage = usage + file_usage
+        # Cache-aware fan-out: review the first file alone to write the prompt-cache
+        # entry for the shared PR system prompt, then run the rest concurrently so
+        # they READ the cache. Firing all of them in parallel would make every
+        # request a simultaneous cache miss (the entry is only readable once the
+        # first response has started streaming).
+        first_review, first_usage = _review(parsed_files[0])
+        reviews.append(first_review)
+        usage = usage + first_usage
+
+        rest = parsed_files[1:]
+        if rest:
+            with ThreadPoolExecutor(max_workers=self._settings.concurrency) as pool:
+                for review, file_usage in pool.map(_review, rest):
+                    reviews.append(review)
+                    usage = usage + file_usage
         return reviews, usage
 
     def _build_comments(
