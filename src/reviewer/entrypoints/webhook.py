@@ -1,0 +1,120 @@
+"""FastAPI webhook server entrypoint.
+
+Receives GitHub ``pull_request`` webhook deliveries, verifies the HMAC signature,
+and runs the review pipeline in a background task so the endpoint returns quickly
+(GitHub expects a fast 2xx ack).
+
+Run with:
+    uvicorn reviewer.entrypoints.webhook:app --host 0.0.0.0 --port 8000
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from typing import Any
+
+from fastapi import BackgroundTasks, FastAPI, Header, Request, Response
+
+from ..config import Settings, get_settings
+from ..logging_config import get_logger
+from ..pipeline import ReviewPipeline
+from ..service import build_pipeline
+
+log = get_logger(__name__)
+
+# PR actions worth reviewing. Edits/labels/assignments don't change the diff.
+_REVIEWABLE_ACTIONS = {"opened", "synchronize", "reopened", "ready_for_review"}
+
+
+def verify_signature(secret: str, body: bytes, signature_header: str | None) -> bool:
+    """Constant-time HMAC-SHA256 verification of a GitHub webhook delivery."""
+    if not secret:
+        # No secret configured -> verification disabled (only safe for local dev).
+        return True
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature_header)
+
+
+def create_app(
+    settings: Settings | None = None, pipeline: ReviewPipeline | None = None
+) -> FastAPI:
+    settings = settings or get_settings()
+    # Allow injecting a pipeline (tests); otherwise build lazily on first use so the
+    # app can import without credentials present.
+    state: dict[str, ReviewPipeline | None] = {"pipeline": pipeline}
+
+    def get_pipeline() -> ReviewPipeline:
+        existing = state["pipeline"]
+        if existing is not None:
+            return existing
+        built = build_pipeline(settings)
+        state["pipeline"] = built
+        return built
+
+    app = FastAPI(title="AI Code Reviewer", version="0.1.0")
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/webhook")
+    async def webhook(
+        request: Request,
+        background_tasks: BackgroundTasks,
+        x_github_event: str | None = Header(default=None),
+        x_hub_signature_256: str | None = Header(default=None),
+    ) -> Response:
+        body = await request.body()
+
+        if not verify_signature(
+            settings.github_webhook_secret.get_secret_value(), body, x_hub_signature_256
+        ):
+            log.warning("webhook_bad_signature")
+            return Response(content='{"status":"invalid signature"}', status_code=401,
+                            media_type="application/json")
+
+        if x_github_event == "ping":
+            return Response(content='{"status":"pong"}', media_type="application/json")
+
+        if x_github_event != "pull_request":
+            return Response(content='{"status":"ignored"}', media_type="application/json")
+
+        try:
+            payload: dict[str, Any] = json.loads(body)
+        except json.JSONDecodeError:
+            return Response(content='{"status":"bad payload"}', status_code=400,
+                            media_type="application/json")
+
+        action = payload.get("action")
+        if action not in _REVIEWABLE_ACTIONS:
+            return Response(content='{"status":"skipped action"}', media_type="application/json")
+
+        try:
+            owner = payload["repository"]["owner"]["login"]
+            repo = payload["repository"]["name"]
+            number = payload["pull_request"]["number"]
+        except (KeyError, TypeError):
+            return Response(content='{"status":"missing fields"}', status_code=400,
+                            media_type="application/json")
+
+        log.info("webhook_queued", owner=owner, repo=repo, number=number, action=action)
+        background_tasks.add_task(_run_safe, get_pipeline(), owner, repo, number)
+        return Response(content='{"status":"queued"}', status_code=202,
+                        media_type="application/json")
+
+    return app
+
+
+def _run_safe(pipeline: ReviewPipeline, owner: str, repo: str, number: int) -> None:
+    """Run the pipeline, logging (not raising) on failure — it's a background task."""
+    try:
+        pipeline.run(owner, repo, number)
+    except Exception as exc:  # background task must not crash the worker
+        log.error("webhook_review_failed", owner=owner, repo=repo, number=number, error=str(exc))
+
+
+app = create_app()

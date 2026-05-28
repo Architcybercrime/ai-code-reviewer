@@ -1,0 +1,78 @@
+name: "AI Code Reviewer"
+description: "Review pull requests with Claude — inline comments, summary, incremental + dedup."
+branding:
+  icon: "git-pull-request"
+  color: "purple"
+
+inputs:
+  anthropic_api_key:
+    description: "Anthropic API key for the Claude review model."
+    required: true
+  github_token:
+    description: "GitHub token with pull-requests: write."
+    required: false
+    default: ${{ github.token }}
+  model:
+    description: "Primary review model."
+    required: false
+    default: "claude-opus-4-7"
+  summary_model:
+    description: "Model used for the PR-level summary."
+    required: false
+    default: "claude-haiku-4-5"
+  effort:
+    description: "Thinking effort for the review model: low | medium | high | max."
+    required: false
+    default: "high"
+  max_files:
+    description: "Maximum number of files to review (<=0 means no limit)."
+    required: false
+    default: "60"
+  path_filters:
+    description: "Newline-separated glob include/exclude rules (use ! to exclude)."
+    required: false
+    default: ""
+  dry_run:
+    description: "Run the review but do not post comments to GitHub."
+    required: false
+    default: "false"
+
+outputs:
+  findings:
+    description: "Number of findings posted."
+    value: ${{ steps.review.outputs.findings }}
+  files_reviewed:
+    description: "Number of files reviewed."
+    value: ${{ steps.review.outputs.files_reviewed }}
+  skipped:
+    description: "Number of files skipped."
+    value: ${{ steps.review.outputs.skipped }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    - name: Install ai-code-reviewer
+      shell: bash
+      run: pip install "${{ github.action_path }}"
+
+    - name: Run review
+      id: review
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic_api_key }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        REVIEWER_MODEL: ${{ inputs.model }}
+        REVIEWER_SUMMARY_MODEL: ${{ inputs.summary_model }}
+        REVIEWER_EFFORT: ${{ inputs.effort }}
+        REVIEWER_MAX_FILES: ${{ inputs.max_files }}
+      run: |
+        if [ "${{ inputs.dry_run }}" = "true" ]; then
+          ai-review --dry-run
+        else
+          ai-review
+        fi
