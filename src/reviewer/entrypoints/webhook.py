@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections import deque
 from typing import Any
 
 from fastapi import BackgroundTasks, FastAPI, Header, Request, Response
@@ -26,6 +27,31 @@ log = get_logger(__name__)
 
 # PR actions worth reviewing. Edits/labels/assignments don't change the diff.
 _REVIEWABLE_ACTIONS = {"opened", "synchronize", "reopened", "ready_for_review"}
+
+
+class _SeenDeliveries:
+    """Bounded set of recently-seen webhook delivery IDs (idempotency).
+
+    GitHub retries deliveries on non-2xx and occasionally re-sends; without this a
+    retry would trigger a duplicate review. In-memory and per-process only — a
+    multi-replica deployment should back this with a shared store (e.g. Redis).
+    """
+
+    def __init__(self, capacity: int = 2048) -> None:
+        self._order: deque[str] = deque(maxlen=capacity)
+        self._set: set[str] = set()
+
+    def seen(self, delivery_id: str) -> bool:
+        """Return True if already seen; otherwise record it and return False."""
+        if not delivery_id:
+            return False
+        if delivery_id in self._set:
+            return True
+        if len(self._order) == self._order.maxlen:
+            self._set.discard(self._order[0])
+        self._order.append(delivery_id)
+        self._set.add(delivery_id)
+        return False
 
 
 def verify_signature(secret: str, body: bytes, signature_header: str | None) -> bool:
@@ -46,6 +72,7 @@ def create_app(
     # Allow injecting a pipeline (tests); otherwise build lazily on first use so the
     # app can import without credentials present.
     state: dict[str, ReviewPipeline | None] = {"pipeline": pipeline}
+    seen = _SeenDeliveries()
 
     def get_pipeline() -> ReviewPipeline:
         existing = state["pipeline"]
@@ -67,6 +94,7 @@ def create_app(
         background_tasks: BackgroundTasks,
         x_github_event: str | None = Header(default=None),
         x_hub_signature_256: str | None = Header(default=None),
+        x_github_delivery: str | None = Header(default=None),
     ) -> Response:
         body = await request.body()
 
@@ -92,6 +120,10 @@ def create_app(
         action = payload.get("action")
         if action not in _REVIEWABLE_ACTIONS:
             return Response(content='{"status":"skipped action"}', media_type="application/json")
+
+        if x_github_delivery and seen.seen(x_github_delivery):
+            log.info("webhook_duplicate_delivery", delivery=x_github_delivery)
+            return Response(content='{"status":"duplicate"}', media_type="application/json")
 
         try:
             owner = payload["repository"]["owner"]["login"]

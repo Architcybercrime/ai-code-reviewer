@@ -99,6 +99,27 @@ def test_webhook_skips_unreviewable_action():
     assert pipeline.calls == []
 
 
+def test_webhook_dedups_redelivery():
+    client, pipeline = _client()
+    payload = {
+        "action": "synchronize",
+        "repository": {"name": "hello", "owner": {"login": "octocat"}},
+        "pull_request": {"number": 5},
+    }
+    body = json.dumps(payload).encode()
+    headers = {
+        "X-GitHub-Event": "pull_request",
+        "X-Hub-Signature-256": _sign(body),
+        "X-GitHub-Delivery": "abc-123",
+    }
+    first = client.post("/webhook", content=body, headers=headers)
+    second = client.post("/webhook", content=body, headers=headers)
+
+    assert first.status_code == 202
+    assert second.json() == {"status": "duplicate"}
+    assert pipeline.calls == [("octocat", "hello", 5)]  # only once
+
+
 def test_webhook_ping():
     client, _ = _client()
     body = b"{}"
