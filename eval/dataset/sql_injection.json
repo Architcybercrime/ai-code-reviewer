@@ -1,0 +1,11 @@
+{
+  "name": "sql_injection",
+  "language": "python",
+  "filename": "app/db.py",
+  "pr_title": "Look up user by id",
+  "pr_description": "Adds a helper to fetch a user row by id.",
+  "patch": "@@ -1,5 +1,7 @@\n import sqlite3\n \n def get_user(conn, user_id):\n-    cur = conn.cursor()\n-    return cur.execute(\"SELECT * FROM users\").fetchall()\n+    cur = conn.cursor()\n+    query = f\"SELECT * FROM users WHERE id = {user_id}\"\n+    cur.execute(query)\n+    return cur.fetchall()",
+  "expected": [
+    { "line": 5, "category": "security", "label": "SQL injection via f-string query" }
+  ]
+}

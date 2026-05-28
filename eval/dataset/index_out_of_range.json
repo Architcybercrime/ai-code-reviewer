@@ -1,0 +1,11 @@
+{
+  "name": "index_out_of_range",
+  "language": "python",
+  "filename": "app/lists.py",
+  "pr_title": "Return last item",
+  "pr_description": "Rewrites last() to index explicitly.",
+  "patch": "@@ -1,2 +1,4 @@\n def last(items):\n-    return items[-1]\n+    n = len(items)\n+    # return the final element\n+    return items[n]",
+  "expected": [
+    { "line": 4, "category": "bug", "label": "Off-by-one: items[n] is out of range" }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "clean_formatting",
+  "language": "python",
+  "filename": "app/math_utils.py",
+  "pr_title": "Tidy spacing in add()",
+  "pr_description": "Pure whitespace change, no behavior change.",
+  "patch": "@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a+b\n+    return a + b",
+  "expected": []
+}
