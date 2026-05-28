@@ -29,21 +29,30 @@ class FakeResponse:
     usage: FakeUsage = field(default_factory=FakeUsage)
 
 
+@dataclass
+class FakeTokenCount:
+    input_tokens: int = 0
+
+
 class FakeMessages:
     """Records calls and returns queued responses."""
 
-    def __init__(self, responses: list[FakeResponse]) -> None:
+    def __init__(self, responses: list[FakeResponse], token_count: int = 0) -> None:
         self._responses = responses
+        self._token_count = token_count
         self.calls: list[dict[str, Any]] = []
 
     def create(self, **kwargs: Any) -> FakeResponse:
         self.calls.append(kwargs)
         return self._responses.pop(0)
 
+    def count_tokens(self, **kwargs: Any) -> FakeTokenCount:
+        return FakeTokenCount(input_tokens=self._token_count)
+
 
 class FakeAnthropic:
-    def __init__(self, responses: list[FakeResponse]) -> None:
-        self.messages = FakeMessages(responses)
+    def __init__(self, responses: list[FakeResponse], token_count: int = 0) -> None:
+        self.messages = FakeMessages(responses, token_count=token_count)
 
 
 def make_json_response(payload: str, **usage: int) -> FakeResponse:

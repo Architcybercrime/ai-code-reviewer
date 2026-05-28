@@ -42,6 +42,11 @@ _UNSUPPORTED_SCHEMA_KEYS = frozenset(
 )
 
 
+# Upper bound for max_tokens on non-streaming requests (above this the SDK warns
+# about HTTP timeouts). We grow the budget up to here when a response is truncated.
+_MAX_NONSTREAM_TOKENS = 16_000
+
+
 def _model_supports_advanced(model: str) -> bool:
     """Whether the model accepts adaptive thinking + the effort parameter."""
     return any(tag in model for tag in ("opus-4-5", "opus-4-6", "opus-4-7", "sonnet-4-6"))
@@ -99,9 +104,8 @@ class ClaudeProvider:
         ]
         user = build_review_user_prompt(parsed)
 
-        kwargs: dict[str, Any] = {
+        base: dict[str, Any] = {
             "model": self._settings.model,
-            "max_tokens": self._settings.max_output_tokens,
             "system": system,
             "messages": [{"role": "user", "content": user}],
             "output_config": {
@@ -109,41 +113,64 @@ class ClaudeProvider:
             },
         }
         if _model_supports_advanced(self._settings.model):
-            kwargs["output_config"]["effort"] = self._settings.effort
+            base["output_config"]["effort"] = self._settings.effort
             if self._settings.enable_thinking:
-                kwargs["thinking"] = {"type": "adaptive"}
+                base["thinking"] = {"type": "adaptive"}
 
-        try:
-            resp = self._client.messages.create(**kwargs)
-        except anthropic.APIError as exc:
-            log.error("review_api_error", filename=parsed.filename, error=str(exc))
-            return FileReview(filename=parsed.filename), TokenUsage()
+        total_usage = TokenUsage()
+        max_tokens = self._settings.max_output_tokens
 
-        usage = _usage_from_response(resp.usage)
+        # If the structured output is truncated by the token cap, the JSON is
+        # incomplete and parsing would drop *all* findings for the file. Grow the
+        # budget and retry once rather than silently losing the review.
+        for attempt in range(2):
+            try:
+                resp = self._client.messages.create(max_tokens=max_tokens, **base)
+            except anthropic.APIError as exc:
+                log.error("review_api_error", filename=parsed.filename, error=str(exc))
+                return FileReview(filename=parsed.filename), total_usage
 
-        if resp.stop_reason == "refusal":
-            log.warning("review_refused", filename=parsed.filename)
-            return FileReview(filename=parsed.filename), usage
+            total_usage = total_usage + _usage_from_response(resp.usage)
 
-        text = next((b.text for b in resp.content if b.type == "text"), "")
-        if not text:
-            log.warning("review_empty_response", filename=parsed.filename)
-            return FileReview(filename=parsed.filename), usage
+            if resp.stop_reason == "refusal":
+                log.warning("review_refused", filename=parsed.filename)
+                return FileReview(filename=parsed.filename), total_usage
 
-        try:
-            review = FileReview.model_validate_json(text)
-        except ValidationError as exc:
-            log.warning(
-                "review_parse_failed",
-                filename=parsed.filename,
-                stop_reason=resp.stop_reason,
-                error=str(exc),
-            )
-            return FileReview(filename=parsed.filename), usage
+            if resp.stop_reason == "max_tokens":
+                bigger = min(max_tokens * 2, _MAX_NONSTREAM_TOKENS)
+                if attempt == 0 and bigger > max_tokens:
+                    log.warning(
+                        "review_truncated_retrying",
+                        filename=parsed.filename,
+                        max_tokens=max_tokens,
+                        retry_max_tokens=bigger,
+                    )
+                    max_tokens = bigger
+                    continue
+                log.warning("review_truncated_giving_up", filename=parsed.filename)
+                return FileReview(filename=parsed.filename), total_usage
 
-        # The model may echo a different filename; trust the file we asked about.
-        review.filename = parsed.filename
-        return review, usage
+            text = next((b.text for b in resp.content if b.type == "text"), "")
+            if not text:
+                log.warning("review_empty_response", filename=parsed.filename)
+                return FileReview(filename=parsed.filename), total_usage
+
+            try:
+                review = FileReview.model_validate_json(text)
+            except ValidationError as exc:
+                log.warning(
+                    "review_parse_failed",
+                    filename=parsed.filename,
+                    stop_reason=resp.stop_reason,
+                    error=str(exc),
+                )
+                return FileReview(filename=parsed.filename), total_usage
+
+            # The model may echo a different filename; trust the file we asked about.
+            review.filename = parsed.filename
+            return review, total_usage
+
+        return FileReview(filename=parsed.filename), total_usage
 
     def summarize_review(self, title: str, body: str) -> tuple[str, TokenUsage]:
         prompt = build_summary_prompt(title, body)
@@ -160,3 +187,21 @@ class ClaudeProvider:
         usage = _usage_from_response(resp.usage)
         text = next((b.text for b in resp.content if b.type == "text"), "")
         return text.strip(), usage
+
+    def count_tokens(self, pr: PullRequestContext, parsed: ParsedFile) -> int:
+        """Exact input-token count for a file's review request.
+
+        Utility for cost estimation / eval. It is deliberately NOT used in the
+        per-file budget gate: counting costs an extra round-trip per file, and the
+        gate only needs the coarse char-based heuristic to cap pathological diffs.
+        """
+        try:
+            resp = self._client.messages.count_tokens(
+                model=self._settings.model,
+                system=build_review_system_prompt(pr),
+                messages=[{"role": "user", "content": build_review_user_prompt(parsed)}],
+            )
+        except anthropic.APIError as exc:
+            log.warning("count_tokens_failed", filename=parsed.filename, error=str(exc))
+            return 0
+        return int(resp.input_tokens)

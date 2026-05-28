@@ -101,6 +101,45 @@ def test_review_file_handles_invalid_json(settings, pr_context):
     assert review.findings == []
 
 
+def test_review_file_retries_on_truncation(settings, pr_context):
+    truncated = FakeResponse(content=[FakeBlock("text", '{"filename":"calc.py"')],
+                             stop_reason="max_tokens", usage=FakeUsage(output_tokens=8192))
+    good = make_json_response('{"filename":"calc.py","summary":"ok","findings":[]}',
+                              output_tokens=20)
+    client = FakeAnthropic([truncated, good])
+    provider = ClaudeProvider(settings, client=client)
+    parsed = parse_file_patch("calc.py", PATCH)
+
+    review, usage = provider.review_file(pr_context, parsed)
+
+    assert len(client.messages.calls) == 2
+    # Second attempt used a larger budget than the first.
+    assert client.messages.calls[1]["max_tokens"] > client.messages.calls[0]["max_tokens"]
+    # Usage is accumulated across both attempts.
+    assert usage.output_tokens == 8192 + 20
+    assert review.filename == "calc.py"
+
+
+def test_review_file_gives_up_after_second_truncation(settings, pr_context):
+    def trunc():
+        return FakeResponse(content=[FakeBlock("text", "{")], stop_reason="max_tokens")
+
+    client = FakeAnthropic([trunc(), trunc()])
+    provider = ClaudeProvider(settings, client=client)
+    parsed = parse_file_patch("calc.py", PATCH)
+
+    review, _ = provider.review_file(pr_context, parsed)
+    assert review.findings == []
+    assert len(client.messages.calls) == 2
+
+
+def test_count_tokens(settings, pr_context):
+    client = FakeAnthropic([], token_count=1234)
+    provider = ClaudeProvider(settings, client=client)
+    parsed = parse_file_patch("calc.py", PATCH)
+    assert provider.count_tokens(pr_context, parsed) == 1234
+
+
 def test_summarize_review(settings):
     client = FakeAnthropic([make_json_response("## Summary\nLooks good.")])
     provider = ClaudeProvider(settings, client=client)

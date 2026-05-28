@@ -13,7 +13,8 @@ authors = [{ name = "Archit Agrawal" }]
 keywords = ["code-review", "claude", "anthropic", "github", "llm", "mlops"]
 
 dependencies = [
-    "anthropic>=0.40.0",
+    # output_config (structured outputs) + adaptive thinking require a recent SDK.
+    "anthropic>=0.69.0",
     "unidiff>=0.7.5",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
