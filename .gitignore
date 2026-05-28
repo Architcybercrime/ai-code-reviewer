@@ -31,3 +31,6 @@ eval/reports/*.md
 .idea/
 .vscode/
 *.log
+
+# Claude Code local settings
+.claude/
