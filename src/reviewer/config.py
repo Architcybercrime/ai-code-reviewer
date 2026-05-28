@@ -63,10 +63,17 @@ class Settings(BaseSettings):
     )
 
     # --- Model configuration ---
+    # Primary review model. Opus 4.7 rejects sampling params (temperature/top_p) and
+    # budget_tokens; thinking depth is controlled via `effort` + adaptive thinking.
     model: str = "claude-opus-4-7"
-    summary_model: str = "claude-haiku-4-5-20251001"
-    temperature: float = 0.0
-    max_output_tokens: int = 4096
+    # Cheaper model for PR-level summary aggregation.
+    summary_model: str = "claude-haiku-4-5"
+    # Effort for the review model (low|medium|high|max). Only applied to models that
+    # support it (Opus 4.5+/Sonnet 4.6); ignored otherwise.
+    effort: str = "high"
+    # Enable adaptive thinking on the review model for deeper bug-finding.
+    enable_thinking: bool = True
+    max_output_tokens: int = 8192
 
     # --- Review behavior ---
     max_files: int = 60
@@ -83,11 +90,12 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = True
 
-    @field_validator("temperature")
+    @field_validator("effort")
     @classmethod
-    def _validate_temperature(cls, v: float) -> float:
-        if not 0.0 <= v <= 1.0:
-            raise ValueError("temperature must be between 0.0 and 1.0")
+    def _validate_effort(cls, v: str) -> str:
+        allowed = {"low", "medium", "high", "max"}
+        if v not in allowed:
+            raise ValueError(f"effort must be one of {sorted(allowed)}")
         return v
 
     @field_validator("concurrency", "api_retries")

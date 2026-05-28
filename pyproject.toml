@@ -18,7 +18,6 @@ dependencies = [
     "unidiff>=0.7.5",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
-    "tenacity>=9.0.0",
     "structlog>=24.4.0",
     "PyYAML>=6.0.2",
     "fastapi>=0.115.0",
