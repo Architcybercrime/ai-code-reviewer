@@ -1,24 +1,190 @@
 # AI Code Reviewer
 
-An AI code review bot that reviews GitHub pull requests with **Claude (Anthropic)**.
-It posts inline review comments and a PR summary, runs either as a **GitHub Action**
-or a **FastAPI webhook service**, and ships with an **evaluation harness**, tests, and CI.
+An AI code-review bot that reviews GitHub pull requests with **Claude (Anthropic)**.
+It posts inline review comments and a PR summary, runs as a **GitHub Action** *or* a
+**FastAPI webhook service**, and ships with an **evaluation harness**, tests, and CI.
 
-> Rebuilt and hardened from the TypeScript `openai-pr-reviewer` reference, with a
-> focus on fewer faults, lower token cost, and a full MLOps lifecycle.
+> Rebuilt and hardened from the TypeScript `openai-pr-reviewer` reference, with a focus
+> on fewer faults, lower token cost, and a full MLOps lifecycle.
 
-## Status
+[![CI](https://github.com/architagrawal/ai-code-reviewer/actions/workflows/ci.yml/badge.svg)](https://github.com/architagrawal/ai-code-reviewer/actions/workflows/ci.yml)
 
-Under active construction. See `pyproject.toml` for the package layout and
-[the architecture section](#architecture) below.
+---
+
+## Why this exists
+
+The reference project is a capable PR reviewer, but it has structural weaknesses. This
+project keeps the good ideas and fixes the rest:
+
+| Issue in the reference | Fix here |
+|---|---|
+| Multi-turn "reply OK to confirm" chat chaining (huge token cost, slow) | **One structured request per file**; PR context cached across files |
+| `gpt-3.5-turbo` default | **Claude** (Opus 4.7 review model, Haiku summary model) |
+| Approval detected via `response.includes('LGTM')` | **Structured JSON output** validated with Pydantic |
+| `patch_comment_line` = `begin + diff - 1` (last line of hunk) | **`unidiff` parsing** → exact line→position map, with nearest-line snapping |
+| Re-reviews every file on every push | **Incremental review + comment dedup** via signed markers |
+| Errors swallowed silently in `Bot.chat` | **Explicit logging**, graceful refusal/invalid-JSON handling, SDK retries |
+| No caching, eval, or tests | **Prompt caching, eval harness, 61 tests, CI, Docker** |
+
+---
 
 ## Architecture
 
 ```
-ingest (PR diff)  ->  filter/parse  ->  review (Claude)  ->  post (GitHub)
-        |                  |                  |                   |
-   github_client      diff_parser         llm/claude         github_client
-                      path_filter         prompts            (inline + summary)
+ingest (PR diff)  ->  filter / parse  ->  review (Claude)  ->  aggregate + dedup  ->  post (GitHub)
+       |                    |                   |                     |                    |
+  github_client       path_filter          llm/claude            formatting          github_client
+  (REST via httpx)    diff_parser          prompts (cached,       (signatures)        (inline + summary)
+                      (unidiff)            structured output)
 ```
 
-Full documentation is added as the implementation lands.
+The same pipeline (`reviewer.pipeline.ReviewPipeline`) backs all three entrypoints
+(Action CLI, webhook server, and direct CLI), assembled by `reviewer.service.build_pipeline`.
+
+### MLOps lifecycle mapping
+
+| Stage | Where |
+|---|---|
+| Config management | `config.py` (pydantic-settings, env/.env) |
+| Data ingestion | `github_client.py` (PR diff + files) |
+| Preprocessing | `diff_parser.py`, `path_filter.py` (filter, parse, budget) |
+| Inference | `llm/claude.py` + `prompts/` (structured output, caching, effort) |
+| Evaluation | `eval/` (golden dataset, precision/recall/F1, prompt versioning) |
+| Deployment | `action.yml`, `Dockerfile`, FastAPI app |
+| Monitoring | `logging_config.py` (structured logs, token/cost counters) |
+| CI/CD | `.github/workflows/ci.yml` |
+
+---
+
+## Usage
+
+### Option A — GitHub Action (recommended)
+
+Add `.github/workflows/review.yml` to your repo:
+
+```yaml
+name: AI Code Review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: architagrawal/ai-code-reviewer@main
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          effort: high            # low | medium | high | max
+          # model: claude-opus-4-7
+          # max_files: "60"
+```
+
+Add `ANTHROPIC_API_KEY` to your repository secrets. `github_token` defaults to the
+workflow token (needs `pull-requests: write`).
+
+### Option B — FastAPI webhook service
+
+```bash
+docker build -t ai-code-reviewer .
+docker run -p 8000:8000 \
+  -e ANTHROPIC_API_KEY=sk-ant-... \
+  -e GITHUB_TOKEN=ghp_... \
+  -e GITHUB_WEBHOOK_SECRET=your-secret \
+  ai-code-reviewer
+```
+
+Then register a GitHub webhook pointing at `https://your-host/webhook`, content type
+`application/json`, secret = `GITHUB_WEBHOOK_SECRET`, event = *Pull requests*. The
+endpoint verifies the HMAC signature and processes the review in the background.
+
+Health check: `GET /health` → `{"status":"ok"}`.
+
+### Option C — Local CLI
+
+```bash
+pip install -e .
+export ANTHROPIC_API_KEY=sk-ant-...  GITHUB_TOKEN=ghp_...
+ai-review --owner octocat --repo hello --pr 42          # post a review
+ai-review --owner octocat --repo hello --pr 42 --dry-run  # don't post
+```
+
+---
+
+## Configuration
+
+All settings are read from the environment (`.env` supported — see `.env.example`).
+Secrets use their conventional names; everything else is prefixed `REVIEWER_`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | **Required.** Claude API key. |
+| `GITHUB_TOKEN` | — | **Required.** Token with `pull-requests: write`. |
+| `GITHUB_WEBHOOK_SECRET` | — | Webhook HMAC secret (webhook mode). |
+| `REVIEWER_MODEL` | `claude-opus-4-7` | Primary review model. |
+| `REVIEWER_SUMMARY_MODEL` | `claude-haiku-4-5` | Model for the PR summary. |
+| `REVIEWER_EFFORT` | `high` | Thinking effort: `low`/`medium`/`high`/`max`. |
+| `REVIEWER_ENABLE_THINKING` | `true` | Adaptive thinking on the review model. |
+| `REVIEWER_MAX_FILES` | `60` | Max files to review (≤0 = no limit). |
+| `REVIEWER_MAX_DIFF_TOKENS_PER_FILE` | `12000` | Skip files whose diff exceeds this. |
+| `REVIEWER_CONCURRENCY` | `4` | Concurrent file reviews. |
+| `REVIEWER_LOG_JSON` | `true` | JSON structured logs. |
+
+---
+
+## Evaluation
+
+The eval harness scores the reviewer against a golden dataset of diffs with expected
+findings — useful for catching prompt/model regressions.
+
+```bash
+python -m reviewer.eval --dataset eval/dataset --out eval/reports --min-recall 0.7
+```
+
+It prints a Markdown report (and writes JSON + Markdown to `eval/reports/`), recording
+the model and prompt version. `--min-recall` makes it exit non-zero below a threshold,
+so it can gate CI.
+
+---
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/Scripts/activate   # or source .venv/bin/activate
+pip install -e ".[dev]"
+
+ruff check src tests      # lint + import order
+mypy                      # strict type check
+pytest -q                 # 61 tests, fully mocked (no network)
+pytest --cov              # with coverage
+```
+
+Project layout:
+
+```
+src/reviewer/
+  config.py            settings
+  logging_config.py    structured logging
+  schemas.py           Pydantic domain models (the cross-stage contract)
+  diff_parser.py       unidiff -> hunks + line→position map
+  path_filter.py       glob include/exclude
+  formatting.py        comment bodies + dedup signatures
+  github_client.py     GitHub REST client
+  llm/                 provider interface + Claude implementation
+  prompts/             versioned templates + annotated-diff renderer
+  pipeline.py          orchestration
+  service.py           composition root
+  entrypoints/         cli.py, webhook.py
+  eval/                evaluation harness
+eval/dataset/          golden cases
+tests/                 pytest suite
+action.yml             composite GitHub Action
+Dockerfile             webhook server image
+```
+
+## License
+
+MIT
