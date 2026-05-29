@@ -99,9 +99,22 @@ docker run -p 8000:8000 \
 
 Then register a GitHub webhook pointing at `https://your-host/webhook`, content type
 `application/json`, secret = `GITHUB_WEBHOOK_SECRET`, event = *Pull requests*. The
-endpoint verifies the HMAC signature and processes the review in the background.
+endpoint verifies the HMAC signature, dedups GitHub re-deliveries by delivery id, and
+processes the review.
 
 Health check: `GET /health` → `{"status":"ok"}`.
+
+**Durable processing (recommended for production).** By default reviews run in-process
+via FastAPI background tasks (lost on restart). Set `REVIEWER_REDIS_URL` to enqueue them
+to Redis/RQ instead, and run one or more workers:
+
+```bash
+pip install "ai-code-reviewer[redis]"
+REVIEWER_REDIS_URL=redis://localhost:6379/0 ai-review-worker
+```
+
+The webhook then returns immediately and a worker processes each review — durable across
+restarts and horizontally scalable.
 
 ### Option C — Local CLI
 
@@ -149,6 +162,45 @@ the model and prompt version. `--min-recall` makes it exit non-zero below a thre
 so it can gate CI.
 
 ---
+
+## FAQ
+
+### Reviewing pull requests from forks
+
+By design, GitHub does **not** expose repository secrets (like `ANTHROPIC_API_KEY`) to
+workflows triggered by `pull_request` from a forked repository — so the default
+`review.yml` will skip the review on fork PRs. To review fork PRs you must use the
+`pull_request_target` event, which runs in the **base** repository's context and *does*
+have access to secrets:
+
+```yaml
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}   # check out the PR head
+      - uses: architagrawal/ai-code-reviewer@main
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+> ⚠️ **Security caveat.** `pull_request_target` exposes your secrets to a workflow
+> evaluating untrusted code from the fork. This reviewer only **reads** the diff and
+> posts comments via the GitHub API — it does not check out and *execute* the PR's code,
+> which keeps the risk low. Do **not** add build/test steps that run the PR's code in the
+> same job, and never echo secrets. See GitHub's guidance on
+> [`pull_request_target`](https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/).
+
+For the webhook deployment there is no fork-secret restriction — the server holds the
+credentials, so fork PRs are reviewed like any other.
 
 ## Development
 
