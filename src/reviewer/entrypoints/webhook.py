@@ -80,6 +80,14 @@ def create_app(
     state: dict[str, ReviewPipeline | None] = {"pipeline": pipeline}
     seen = _SeenDeliveries()
 
+    if not settings.github_webhook_secret.get_secret_value():
+        # Without a secret, signature verification is disabled and the endpoint will
+        # accept unauthenticated requests. Acceptable for local dev only.
+        log.warning(
+            "webhook_signature_verification_disabled",
+            hint="set GITHUB_WEBHOOK_SECRET in production",
+        )
+
     def get_pipeline() -> ReviewPipeline:
         existing = state["pipeline"]
         if existing is not None:

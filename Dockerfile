@@ -8,9 +8,11 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # Install dependencies first (better layer caching), then the package.
+# The [redis] extra is included so the same image serves both the webhook and the
+# RQ worker (queue mode); it's tiny and unused in inline mode.
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".[redis]"
 
 # Run as a non-root user.
 RUN useradd --create-home --uid 10001 appuser

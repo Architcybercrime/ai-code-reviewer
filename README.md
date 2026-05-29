@@ -116,6 +116,15 @@ REVIEWER_REDIS_URL=redis://localhost:6379/0 ai-review-worker
 The webhook then returns immediately and a worker processes each review — durable across
 restarts and horizontally scalable.
 
+The full stack (webhook + Redis + worker) runs with one command via Docker Compose:
+
+```bash
+cp .env.example .env   # fill in the secrets
+docker compose up --build
+```
+
+A prebuilt image is published to GHCR on tagged releases (`ghcr.io/architagrawal/ai-code-reviewer`).
+
 ### Option C — Local CLI
 
 ```bash
@@ -208,6 +217,7 @@ credentials, so fork PRs are reviewed like any other.
 python -m venv .venv && . .venv/Scripts/activate   # or source .venv/bin/activate
 pip install -e ".[dev]"
 
+pre-commit install        # optional: run ruff + mypy on every commit
 ruff check src tests      # lint + import order
 mypy                      # strict type check
 pytest -q                 # fully mocked, no network (live test auto-skips)
