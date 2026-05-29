@@ -210,8 +210,9 @@ pip install -e ".[dev]"
 
 ruff check src tests      # lint + import order
 mypy                      # strict type check
-pytest -q                 # 61 tests, fully mocked (no network)
+pytest -q                 # fully mocked, no network (live test auto-skips)
 pytest --cov              # with coverage
+ANTHROPIC_API_KEY=sk-ant-... pytest -m live   # one real API call (validates call shape)
 ```
 
 Project layout:
