@@ -22,6 +22,20 @@ def test_finding_requires_positive_line():
         )
 
 
+def test_finding_range_normalized_to_last_line_anchor():
+    # Model emits start<end; we anchor `line` at the last line, `end_line` at first.
+    f = ReviewFinding(line=2, end_line=5, severity=Severity.MAJOR, category=Category.BUG,
+                      title="t", body="b")
+    assert f.line == 5
+    assert f.end_line == 2
+
+
+def test_finding_single_line_range_drops_end_line():
+    f = ReviewFinding(line=5, end_line=5, severity=Severity.MINOR, category=Category.STYLE,
+                      title="t", body="b")
+    assert f.end_line is None
+
+
 def test_token_usage_addition():
     a = TokenUsage(input_tokens=10, output_tokens=5, cache_read_tokens=2)
     b = TokenUsage(input_tokens=3, output_tokens=1, cache_creation_tokens=4)

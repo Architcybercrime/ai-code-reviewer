@@ -106,6 +106,22 @@ def test_pipeline_dedups_existing_findings():
     assert result.file_reviews[0].findings == []
 
 
+def test_pipeline_posts_multiline_comment():
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    # Range over added lines 2..4 -> anchor line=4, start_line=2.
+    finding = ReviewFinding(
+        line=4, end_line=2, severity=Severity.MAJOR, category=Category.BUG,
+        title="Range issue", body="Spans the new block.",
+    )
+    llm = FakeLLM(reviews={"calc.py": FileReview(filename="calc.py", findings=[finding])})
+    gh = FakeGitHub(files)
+
+    ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+    posted = gh.posted_comments[0]
+    assert posted.line == 4
+    assert posted.start_line == 2
+
+
 def test_pipeline_drops_unanchored_findings():
     files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
     # Line 999 is not in the diff and far from any commentable line.

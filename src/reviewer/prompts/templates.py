@@ -34,7 +34,9 @@ lower-severity ones. A downstream step filters and ranks; do not pre-filter for 
 importance here.
 - Only comment on lines that were ADDED or are visible in the provided diff. Each \
 finding must reference a NEW-file line number shown in the annotated diff (the number \
-in the left gutter). Never invent line numbers.
+in the left gutter). Never invent line numbers. For an issue spanning several lines, \
+set `line` to the LAST line and `end_line` to the FIRST line of the range; otherwise \
+omit `end_line`.
 - Be specific and actionable. When a concrete fix is small and unambiguous, include a \
 `suggestion` containing only the replacement code for that line (no diff markers, no \
 surrounding lines).

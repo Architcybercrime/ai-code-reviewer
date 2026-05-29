@@ -167,6 +167,19 @@ class ReviewPipeline:
                     log.info("drop_unanchored_finding", filename=review.filename, line=finding.line)
                     continue
                 finding.line = snapped
+
+                # Snap the optional range start; keep it only if it stays a real range.
+                start_line: int | None = None
+                if parsed is not None and finding.end_line is not None:
+                    snapped_start = nearest_commentable_line(parsed, finding.end_line)
+                    if snapped_start is not None and snapped_start < snapped:
+                        finding.end_line = snapped_start
+                        start_line = snapped_start
+                    else:
+                        finding.end_line = None
+                else:
+                    finding.end_line = None
+
                 sig = finding_signature(review.filename, finding)
                 if sig in seen:
                     continue
@@ -176,6 +189,7 @@ class ReviewPipeline:
                     InlineComment(
                         path=review.filename,
                         line=snapped,
+                        start_line=start_line,
                         body=format_comment_body(review.filename, finding),
                     )
                 )

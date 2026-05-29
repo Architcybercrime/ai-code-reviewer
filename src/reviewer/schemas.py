@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class Severity(str, Enum):
@@ -43,7 +43,14 @@ class ReviewFinding(BaseModel):
         ...,
         ge=1,
         description="1-based line number in the NEW version of the file that the "
-        "comment applies to. Must be a line that was added or modified in the diff.",
+        "comment applies to (for a range, this is the LAST line). Must be a line that "
+        "was added or modified in the diff.",
+    )
+    end_line: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional. For a multi-line finding, the FIRST line of the range "
+        "(must be <= line). Omit for a single-line comment.",
     )
     severity: Severity
     category: Category
@@ -53,6 +60,17 @@ class ReviewFinding(BaseModel):
         default=None,
         description="Optional replacement code for a GitHub suggested-change block.",
     )
+
+    @model_validator(mode="after")
+    def _normalize_range(self) -> ReviewFinding:
+        # Tolerate the model emitting the range in either order; keep end_line as the
+        # smaller (start) bound and drop it when it doesn't form a real range.
+        if self.end_line is not None:
+            if self.end_line > self.line:
+                self.line, self.end_line = self.end_line, self.line
+            if self.end_line == self.line:
+                self.end_line = None
+        return self
 
 
 class FileReview(BaseModel):

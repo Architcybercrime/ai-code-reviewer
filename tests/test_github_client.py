@@ -62,6 +62,24 @@ def test_post_review_builds_line_side_payload():
     assert payload["comments"][0] == {"path": "a.py", "line": 12, "side": "RIGHT", "body": "bug"}
 
 
+def test_post_review_multiline_payload():
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={})
+
+    client = make_client(handler)
+    client.post_review(
+        "o", "r", 3, "head1",
+        comments=[InlineComment(path="a.py", line=8, start_line=4, body="range bug")],
+    )
+    comment = captured["body"]["comments"][0]
+    assert comment["line"] == 8
+    assert comment["start_line"] == 4
+    assert comment["start_side"] == "RIGHT"
+
+
 def test_post_review_noop_when_empty():
     def handler(request):  # pragma: no cover - should never be called
         raise AssertionError("should not POST")

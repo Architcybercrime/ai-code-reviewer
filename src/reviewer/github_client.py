@@ -31,8 +31,9 @@ class ChangedFile:
 @dataclass
 class InlineComment:
     path: str
-    line: int
+    line: int  # last line of the range (single line if start_line is None)
     body: str
+    start_line: int | None = None  # first line of a multi-line range
 
 
 class GitHubError(RuntimeError):
@@ -127,10 +128,7 @@ class GitHubClient:
             "commit_id": head_sha,
             "event": "COMMENT",
             "body": body,
-            "comments": [
-                {"path": c.path, "line": c.line, "side": "RIGHT", "body": c.body}
-                for c in comments
-            ],
+            "comments": [self._comment_payload(c) for c in comments],
         }
         resp = self._client.post(
             f"{self._base_url}/repos/{owner}/{repo}/pulls/{number}/reviews",
@@ -139,6 +137,19 @@ class GitHubClient:
         )
         if resp.status_code >= 400:
             raise GitHubError(f"create review -> {resp.status_code}: {resp.text}")
+
+    @staticmethod
+    def _comment_payload(c: InlineComment) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "path": c.path,
+            "line": c.line,
+            "side": "RIGHT",
+            "body": c.body,
+        }
+        if c.start_line is not None and c.start_line < c.line:
+            payload["start_line"] = c.start_line
+            payload["start_side"] = "RIGHT"
+        return payload
 
     def upsert_summary_comment(
         self, owner: str, repo: str, number: int, body: str, marker: str
