@@ -37,8 +37,9 @@ def test_verify_signature():
     assert verify_signature(SECRET, body, _sign(body))
     assert not verify_signature(SECRET, body, "sha256=deadbeef")
     assert not verify_signature(SECRET, body, None)
-    # No secret -> verification disabled.
-    assert verify_signature("", body, None)
+    # No secret -> rejected by default (secure), accepted only when explicitly insecure.
+    assert not verify_signature("", body, None)
+    assert verify_signature("", body, None, allow_insecure=True)
 
 
 def test_health():
@@ -118,6 +119,34 @@ def test_webhook_dedups_redelivery():
     assert first.status_code == 202
     assert second.json() == {"status": "duplicate"}
     assert pipeline.calls == [("octocat", "hello", 5)]  # only once
+
+
+def test_webhook_rejects_unsigned_when_no_secret_by_default():
+    pipeline = FakePipeline()
+    settings = Settings(ANTHROPIC_API_KEY="k", GITHUB_TOKEN="t")  # no secret, not insecure
+    client = TestClient(create_app(settings=settings, pipeline=pipeline))
+    resp = client.post(
+        "/webhook", content=b"{}", headers={"X-GitHub-Event": "pull_request"}
+    )
+    assert resp.status_code == 401
+    assert pipeline.calls == []
+
+
+def test_webhook_rejects_invalid_repo_slug():
+    client, pipeline = _client()
+    payload = {
+        "action": "opened",
+        "repository": {"name": "../evil", "owner": {"login": "octocat"}},
+        "pull_request": {"number": 1},
+    }
+    body = json.dumps(payload).encode()
+    resp = client.post(
+        "/webhook",
+        content=body,
+        headers={"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": _sign(body)},
+    )
+    assert resp.status_code == 400
+    assert pipeline.calls == []
 
 
 def test_webhook_ping():

@@ -93,6 +93,11 @@ class Settings(BaseSettings):
     redis_url: str = ""
     queue_name: str = "reviews"
 
+    # When no GITHUB_WEBHOOK_SECRET is set, the webhook rejects all requests by
+    # default (secure). Set this to true ONLY for local development to accept
+    # unsigned deliveries.
+    allow_insecure_webhook: bool = False
+
     # --- Logging ---
     log_level: str = "INFO"
     log_json: bool = True

@@ -29,7 +29,10 @@ class FakePipeline:
 
 
 def test_webhook_uses_queue_when_configured():
-    settings = Settings(ANTHROPIC_API_KEY="k", GITHUB_TOKEN="t")  # no secret -> no sig check
+    # No secret + explicit insecure flag so the unsigned test request is accepted.
+    settings = Settings(
+        ANTHROPIC_API_KEY="k", GITHUB_TOKEN="t", allow_insecure_webhook=True
+    )
     queue = FakeQueue()
     pipeline = FakePipeline()
     app = create_app(settings=settings, pipeline=pipeline, queue=queue)

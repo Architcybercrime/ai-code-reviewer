@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from collections import deque
 from typing import Any
 
@@ -28,6 +29,10 @@ log = get_logger(__name__)
 
 # PR actions worth reviewing. Edits/labels/assignments don't change the diff.
 _REVIEWABLE_ACTIONS = {"opened", "synchronize", "reopened", "ready_for_review"}
+
+# Valid GitHub owner/repo characters — guards against path injection when these
+# payload fields are interpolated into API URLs.
+_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 class _SeenDeliveries:
@@ -55,11 +60,16 @@ class _SeenDeliveries:
         return False
 
 
-def verify_signature(secret: str, body: bytes, signature_header: str | None) -> bool:
-    """Constant-time HMAC-SHA256 verification of a GitHub webhook delivery."""
+def verify_signature(
+    secret: str, body: bytes, signature_header: str | None, allow_insecure: bool = False
+) -> bool:
+    """Constant-time HMAC-SHA256 verification of a GitHub webhook delivery.
+
+    With no secret configured, verification can only pass when ``allow_insecure`` is
+    explicitly enabled (local dev); otherwise the request is rejected (secure default).
+    """
     if not secret:
-        # No secret configured -> verification disabled (only safe for local dev).
-        return True
+        return allow_insecure
     if not signature_header or not signature_header.startswith("sha256="):
         return False
     expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
@@ -81,12 +91,16 @@ def create_app(
     seen = _SeenDeliveries()
 
     if not settings.github_webhook_secret.get_secret_value():
-        # Without a secret, signature verification is disabled and the endpoint will
-        # accept unauthenticated requests. Acceptable for local dev only.
-        log.warning(
-            "webhook_signature_verification_disabled",
-            hint="set GITHUB_WEBHOOK_SECRET in production",
-        )
+        if settings.allow_insecure_webhook:
+            log.warning(
+                "webhook_signature_verification_disabled",
+                hint="REVIEWER_ALLOW_INSECURE_WEBHOOK is on — dev only",
+            )
+        else:
+            log.warning(
+                "webhook_secret_missing",
+                hint="set GITHUB_WEBHOOK_SECRET; all deliveries are rejected until then",
+            )
 
     def get_pipeline() -> ReviewPipeline:
         existing = state["pipeline"]
@@ -113,7 +127,10 @@ def create_app(
         body = await request.body()
 
         if not verify_signature(
-            settings.github_webhook_secret.get_secret_value(), body, x_hub_signature_256
+            settings.github_webhook_secret.get_secret_value(),
+            body,
+            x_hub_signature_256,
+            allow_insecure=settings.allow_insecure_webhook,
         ):
             log.warning("webhook_bad_signature")
             return Response(content='{"status":"invalid signature"}', status_code=401,
@@ -142,9 +159,14 @@ def create_app(
         try:
             owner = payload["repository"]["owner"]["login"]
             repo = payload["repository"]["name"]
-            number = payload["pull_request"]["number"]
-        except (KeyError, TypeError):
+            number = int(payload["pull_request"]["number"])
+        except (KeyError, TypeError, ValueError):
             return Response(content='{"status":"missing fields"}', status_code=400,
+                            media_type="application/json")
+
+        if not (_SLUG_RE.match(owner) and _SLUG_RE.match(repo)):
+            log.warning("webhook_invalid_slug", owner=owner, repo=repo)
+            return Response(content='{"status":"invalid repository"}', status_code=400,
                             media_type="application/json")
 
         log.info("webhook_queued", owner=owner, repo=repo, number=number, action=action)
