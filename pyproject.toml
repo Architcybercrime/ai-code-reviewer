@@ -26,6 +26,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+redis = [
+    "rq>=2.0.0",
+    "redis>=5.0.0",
+]
 dev = [
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
@@ -38,6 +42,7 @@ dev = [
 
 [project.scripts]
 ai-review = "reviewer.entrypoints.cli:main"
+ai-review-worker = "reviewer.entrypoints.worker:main"
 
 [project.urls]
 Homepage = "https://github.com/architagrawal/ai-code-reviewer"

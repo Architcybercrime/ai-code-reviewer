@@ -21,6 +21,7 @@ from fastapi import BackgroundTasks, FastAPI, Header, Request, Response
 from ..config import Settings, get_settings
 from ..logging_config import get_logger
 from ..pipeline import ReviewPipeline
+from ..queue import ReviewQueue, build_queue
 from ..service import build_pipeline
 
 log = get_logger(__name__)
@@ -66,9 +67,14 @@ def verify_signature(secret: str, body: bytes, signature_header: str | None) -> 
 
 
 def create_app(
-    settings: Settings | None = None, pipeline: ReviewPipeline | None = None
+    settings: Settings | None = None,
+    pipeline: ReviewPipeline | None = None,
+    queue: ReviewQueue | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    # If a Redis URL is configured, enqueue jobs to a durable worker; otherwise run
+    # inline via background tasks. A queue may also be injected (tests).
+    review_queue = queue or build_queue(settings)
     # Allow injecting a pipeline (tests); otherwise build lazily on first use so the
     # app can import without credentials present.
     state: dict[str, ReviewPipeline | None] = {"pipeline": pipeline}
@@ -134,7 +140,10 @@ def create_app(
                             media_type="application/json")
 
         log.info("webhook_queued", owner=owner, repo=repo, number=number, action=action)
-        background_tasks.add_task(_run_safe, get_pipeline(), owner, repo, number)
+        if review_queue is not None:
+            review_queue.enqueue(owner, repo, number)
+        else:
+            background_tasks.add_task(_run_safe, get_pipeline(), owner, repo, number)
         return Response(content='{"status":"queued"}', status_code=202,
                         media_type="application/json")
 

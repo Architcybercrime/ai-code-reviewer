@@ -86,6 +86,13 @@ class Settings(BaseSettings):
     api_retries: int = 4
     api_timeout_seconds: float = 120.0
 
+    # --- Webhook job queue (optional) ---
+    # If set, the webhook server enqueues reviews to Redis/RQ (durable across
+    # restarts, processed by `ai-review-worker`). If empty, reviews run in-process
+    # via FastAPI background tasks.
+    redis_url: str = ""
+    queue_name: str = "reviews"
+
     # --- Logging ---
     log_level: str = "INFO"
     log_json: bool = True
