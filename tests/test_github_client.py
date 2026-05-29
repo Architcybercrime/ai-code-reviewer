@@ -162,3 +162,38 @@ def test_get_file_text_returns_raw():
 
     text = make_client(handler).get_file_text("o", "r", ".github/ai-review.yml", "base")
     assert text == "min_severity: major"
+
+
+def test_create_check_run_caps_annotations():
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json={"id": 1})
+
+    annotations = [
+        {"path": "a.py", "start_line": i, "end_line": i, "annotation_level": "warning",
+         "title": "t", "message": "m"}
+        for i in range(60)
+    ]
+    make_client(handler).create_check_run(
+        "o", "r", "sha", name="AI Review", conclusion="neutral",
+        title="t", summary="s", annotations=annotations,
+    )
+    body = captured["body"]
+    assert body["status"] == "completed"
+    assert body["conclusion"] == "neutral"
+    assert len(body["output"]["annotations"]) == 50  # GitHub's cap
+
+
+def test_reply_to_review_comment():
+    captured = {}
+
+    def handler(request):
+        captured["url"] = str(request.url)
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json={"id": 2})
+
+    make_client(handler).reply_to_review_comment("o", "r", 3, 7, "my reply")
+    assert captured["url"].endswith("/pulls/3/comments/7/replies")
+    assert captured["body"] == {"body": "my reply"}

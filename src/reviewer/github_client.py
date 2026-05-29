@@ -221,6 +221,34 @@ class GitHubClient:
         if resp.status_code >= 400:
             raise GitHubError(f"reply to comment -> {resp.status_code}: {resp.text}")
 
+    def create_check_run(
+        self,
+        owner: str,
+        repo: str,
+        head_sha: str,
+        *,
+        name: str,
+        conclusion: str,
+        title: str,
+        summary: str,
+        annotations: list[dict[str, Any]],
+    ) -> None:
+        """Create a completed Check Run. Annotations are capped at 50 by GitHub."""
+        payload: dict[str, Any] = {
+            "name": name,
+            "head_sha": head_sha,
+            "status": "completed",
+            "conclusion": conclusion,
+            "output": {"title": title, "summary": summary, "annotations": annotations[:50]},
+        }
+        resp = self._client.post(
+            f"{self._base_url}/repos/{owner}/{repo}/check-runs",
+            headers=self._headers,
+            json=payload,
+        )
+        if resp.status_code >= 400:
+            raise GitHubError(f"create check-run -> {resp.status_code}: {resp.text}")
+
     def upsert_summary_comment(
         self, owner: str, repo: str, number: int, body: str, marker: str
     ) -> None:

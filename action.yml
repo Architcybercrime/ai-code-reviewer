@@ -32,6 +32,10 @@ inputs:
     description: "Only post findings at or above this severity: '' | critical | major | minor | suggestion."
     required: false
     default: ""
+  post_check_run:
+    description: "Also post a GitHub Check Run with findings as annotations (needs checks: write)."
+    required: false
+    default: "false"
   path_filters:
     description: "Newline-separated glob include/exclude rules (use ! to exclude)."
     required: false
@@ -75,6 +79,7 @@ runs:
         REVIEWER_EFFORT: ${{ inputs.effort }}
         REVIEWER_MAX_FILES: ${{ inputs.max_files }}
         REVIEWER_MIN_SEVERITY: ${{ inputs.min_severity }}
+        REVIEWER_POST_CHECK_RUN: ${{ inputs.post_check_run }}
       run: |
         if [ "${{ inputs.dry_run }}" = "true" ]; then
           ai-review --dry-run

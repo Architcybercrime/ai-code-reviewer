@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     use_repo_config: bool = True
     # Mention token that triggers a conversational reply on a review comment.
     bot_mention: str = "@ai-reviewer"
+    # Post a GitHub Check Run with findings as annotations (needs checks: write).
+    post_check_run: bool = False
+    check_run_name: str = "AI Code Review"
 
     # --- API resilience ---
     api_retries: int = 4

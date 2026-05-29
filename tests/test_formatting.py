@@ -47,3 +47,15 @@ def test_summary_comment_has_marker():
     assert SUMMARY_MARKER in out
     assert "Found 2 finding(s)." in out
     assert "Skipped 1 file(s)" in out
+
+
+def test_summary_comment_includes_cost_when_usage_given():
+    from reviewer.schemas import TokenUsage
+
+    usage = TokenUsage(input_tokens=1000, output_tokens=500, cache_read_tokens=2000)
+    out = format_summary_comment(
+        "ok", total_findings=0, skipped=0, usage=usage, model="claude-opus-4-7"
+    )
+    assert "Tokens:" in out
+    assert "est. $" in out
+    assert "cached" in out  # cache_read_tokens > 0

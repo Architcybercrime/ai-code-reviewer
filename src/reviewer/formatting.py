@@ -11,7 +11,8 @@ from __future__ import annotations
 import hashlib
 import re
 
-from .schemas import ReviewFinding, Severity
+from .cost import cache_savings_usd, estimate_cost_usd
+from .schemas import ReviewFinding, Severity, TokenUsage
 
 SUMMARY_MARKER = "<!-- ai-code-reviewer:summary -->"
 _FINDING_MARKER_RE = re.compile(r"<!-- ai-code-reviewer:finding:([0-9a-f]{12}) -->")
@@ -52,11 +53,31 @@ def extract_finding_signatures(bodies: list[str]) -> set[str]:
     return found
 
 
-def format_summary_comment(summary_markdown: str, *, total_findings: int, skipped: int) -> str:
+def format_summary_comment(
+    summary_markdown: str,
+    *,
+    total_findings: int,
+    skipped: int,
+    usage: TokenUsage | None = None,
+    model: str = "",
+) -> str:
     """Wrap the PR-level summary with the marker and a small footer."""
     footer = f"_Found {total_findings} finding(s)._"
     if skipped:
         footer += f" _Skipped {skipped} file(s) (binary/too large/filtered)._"
+    if usage is not None:
+        cost = estimate_cost_usd(usage, model)
+        cached = usage.cache_read_tokens
+        cost_line = (
+            f"_Tokens: {usage.input_tokens:,} in"
+            + (f" (+{cached:,} cached)" if cached else "")
+            + f", {usage.output_tokens:,} out · est. ${cost:.4f}"
+        )
+        savings = cache_savings_usd(usage, model)
+        if savings > 0:
+            cost_line += f" (saved ~${savings:.4f} via cache)"
+        cost_line += "._"
+        footer += "\n\n" + cost_line
     return "\n\n".join(
         [
             SUMMARY_MARKER,

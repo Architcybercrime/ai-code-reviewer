@@ -22,6 +22,7 @@ class FakeGitHub:
         self._is_draft = is_draft
         self.posted_comments = None
         self.summary_body = None
+        self.check_run = None
 
     def get_pull(self, owner, repo, number):
         return PullRequestContext(
@@ -43,6 +44,10 @@ class FakeGitHub:
 
     def upsert_summary_comment(self, owner, repo, number, body, marker):
         self.summary_body = body
+
+    def create_check_run(self, owner, repo, head_sha, *, name, conclusion, title,
+                         summary, annotations):
+        self.check_run = {"conclusion": conclusion, "title": title, "annotations": annotations}
 
 
 def _settings():
@@ -135,6 +140,26 @@ def test_pipeline_drops_unanchored_findings():
 
     result = ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
     assert result.total_findings == 0
+
+
+def test_pipeline_posts_check_run_when_enabled():
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    gh = FakeGitHub(files)
+    llm = FakeLLM(reviews={"calc.py": FileReview(filename="calc.py", findings=[_finding()])})
+    settings = Settings(ANTHROPIC_API_KEY="k", GITHUB_TOKEN="t", post_check_run=True)
+
+    ReviewPipeline(settings, gh, llm).run("o", "r", 1)
+    assert gh.check_run is not None
+    assert gh.check_run["conclusion"] == "neutral"  # has findings
+    assert gh.check_run["annotations"][0]["path"] == "calc.py"
+
+
+def test_pipeline_check_run_disabled_by_default():
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    gh = FakeGitHub(files)
+    llm = FakeLLM(reviews={"calc.py": FileReview(filename="calc.py", findings=[_finding()])})
+    ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+    assert gh.check_run is None
 
 
 def test_pipeline_skips_draft_pr():

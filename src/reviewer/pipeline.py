@@ -36,6 +36,14 @@ from .schemas import (
 
 log = get_logger(__name__)
 
+# Map finding severity to GitHub Check Run annotation levels.
+_ANNOTATION_LEVEL: dict[Severity, str] = {
+    Severity.CRITICAL: "failure",
+    Severity.MAJOR: "failure",
+    Severity.MINOR: "warning",
+    Severity.SUGGESTION: "notice",
+}
+
 
 def estimate_tokens(text: str) -> int:
     """Rough token estimate (~4 chars/token) to budget per-file diff size."""
@@ -267,5 +275,37 @@ class ReviewPipeline:
             result.summary,
             total_findings=result.total_findings,
             skipped=len(result.skipped_files),
+            usage=result.usage,
+            model=self._settings.model,
         )
         self._github.upsert_summary_comment(pr.owner, pr.repo, pr.number, summary_body, SUMMARY_MARKER)
+        if self._settings.post_check_run:
+            self._post_check_run(pr, result)
+
+    def _post_check_run(self, pr: PullRequestContext, result: ReviewResult) -> None:
+        annotations = [
+            {
+                "path": filename,
+                "start_line": finding.end_line or finding.line,
+                "end_line": finding.line,
+                "annotation_level": _ANNOTATION_LEVEL[finding.severity],
+                "title": finding.title[:255],
+                "message": finding.body[:64000],
+            }
+            for filename, finding in result.all_findings
+        ]
+        conclusion = "neutral" if result.total_findings else "success"
+        title = (
+            f"{result.total_findings} finding(s)" if result.total_findings else "No issues found"
+        )
+        try:
+            self._github.create_check_run(
+                pr.owner, pr.repo, pr.head_sha,
+                name=self._settings.check_run_name,
+                conclusion=conclusion,
+                title=title,
+                summary=result.summary or "AI code review complete.",
+                annotations=annotations,
+            )
+        except Exception as exc:  # check run is advisory; never fail the review on it
+            log.warning("check_run_failed", error=str(exc))
