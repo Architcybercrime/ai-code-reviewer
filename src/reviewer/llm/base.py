@@ -26,3 +26,9 @@ class LLMProvider(Protocol):
     ) -> tuple[str, TokenUsage]:
         """Produce a PR-level Markdown summary from per-file summaries/findings."""
         ...
+
+    def answer_comment(
+        self, filename: str, diff_hunk: str, conversation: str
+    ) -> tuple[str, TokenUsage]:
+        """Answer a developer's reply within a review-comment thread."""
+        ...

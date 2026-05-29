@@ -15,12 +15,25 @@ import argparse
 import json
 import os
 import sys
+from typing import Any
 
-from ..config import get_settings
+from ..config import Settings, get_settings
 from ..logging_config import get_logger
-from ..service import build_pipeline
+from ..service import build_comment_handler, build_pipeline
 
 log = get_logger(__name__)
+
+
+def _load_event() -> dict[str, Any] | None:
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path or not os.path.exists(event_path):
+        return None
+    try:
+        with open(event_path, encoding="utf-8") as fh:
+            data: dict[str, Any] = json.load(fh)
+            return data
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def _resolve_target(args: argparse.Namespace) -> tuple[str, str, int]:
@@ -45,13 +58,8 @@ def _resolve_target(args: argparse.Namespace) -> tuple[str, str, int]:
 
 
 def _pr_number_from_event() -> int | None:
-    event_path = os.environ.get("GITHUB_EVENT_PATH")
-    if not event_path or not os.path.exists(event_path):
-        return None
-    try:
-        with open(event_path, encoding="utf-8") as fh:
-            event = json.load(fh)
-    except (OSError, json.JSONDecodeError):
+    event = _load_event()
+    if event is None:
         return None
     if "pull_request" in event and isinstance(event["pull_request"], dict):
         num = event["pull_request"].get("number")
@@ -78,9 +86,13 @@ def main(argv: list[str] | None = None) -> int:
         "--dry-run", action="store_true", help="Run the review but do not post to GitHub"
     )
     args = parser.parse_args(argv)
+    settings = get_settings()
+
+    # Conversational reply path: triggered by a review-comment event in Actions.
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request_review_comment":
+        return _handle_comment_event(settings)
 
     owner, repo, number = _resolve_target(args)
-    settings = get_settings()
     pipeline = build_pipeline(settings)
 
     result = pipeline.run(owner, repo, number, post=not args.dry_run)
@@ -97,6 +109,25 @@ def main(argv: list[str] | None = None) -> int:
         input_tokens=result.usage.input_tokens,
         output_tokens=result.usage.output_tokens,
     )
+    return 0
+
+
+def _handle_comment_event(settings: Settings) -> int:
+    """Handle a pull_request_review_comment event inside GitHub Actions."""
+    event = _load_event() or {}
+    comment = event.get("comment") or {}
+    pr = event.get("pull_request") or {}
+    repo_full = (event.get("repository") or {}).get("full_name", "")
+    comment_id = comment.get("id")
+    number = pr.get("number")
+
+    if "/" not in repo_full or comment_id is None or number is None:
+        log.warning("comment_event_unresolved")
+        return 0
+    owner, repo = repo_full.split("/", 1)
+
+    replied = build_comment_handler(settings).handle(owner, repo, int(number), int(comment_id))
+    log.info("cli_comment_done", replied=replied, comment_id=comment_id)
     return 0
 
 

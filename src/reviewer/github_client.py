@@ -125,6 +125,17 @@ class GitHubClient:
             raise GitHubError(f"get contents {path} -> {resp.status_code}: {resp.text}")
         return resp.text
 
+    def get_review_comment(self, owner: str, repo: str, comment_id: int) -> dict[str, Any]:
+        """Fetch a single PR review comment (has body, diff_hunk, path, in_reply_to_id)."""
+        result: dict[str, Any] = self._get(
+            f"/repos/{owner}/{repo}/pulls/comments/{comment_id}"
+        ).json()
+        return result
+
+    def list_review_comments(self, owner: str, repo: str, number: int) -> list[dict[str, Any]]:
+        """All review comments on a PR (full objects, for thread reconstruction)."""
+        return self._paginate(f"/repos/{owner}/{repo}/pulls/{number}/comments")
+
     # -- write -------------------------------------------------------------
 
     def post_review(
@@ -197,6 +208,18 @@ class GitHubClient:
             payload["start_line"] = c.start_line
             payload["start_side"] = "RIGHT"
         return payload
+
+    def reply_to_review_comment(
+        self, owner: str, repo: str, number: int, comment_id: int, body: str
+    ) -> None:
+        """Post a threaded reply to an existing review comment."""
+        resp = self._client.post(
+            f"{self._base_url}/repos/{owner}/{repo}/pulls/{number}/comments/{comment_id}/replies",
+            headers=self._headers,
+            json={"body": body},
+        )
+        if resp.status_code >= 400:
+            raise GitHubError(f"reply to comment -> {resp.status_code}: {resp.text}")
 
     def upsert_summary_comment(
         self, owner: str, repo: str, number: int, body: str, marker: str

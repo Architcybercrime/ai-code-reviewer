@@ -63,10 +63,14 @@ class FakeLLM:
     """A deterministic LLMProvider for pipeline tests."""
 
     def __init__(
-        self, reviews: dict[str, FileReview] | None = None, summary: str = "All good."
+        self,
+        reviews: dict[str, FileReview] | None = None,
+        summary: str = "All good.",
+        reply: str = "Thanks — here's my take.",
     ) -> None:
         self._reviews = reviews or {}
         self._summary = summary
+        self._reply = reply
         self.reviewed: list[str] = []
 
     def review_file(
@@ -78,3 +82,8 @@ class FakeLLM:
 
     def summarize_review(self, title: str, body: str) -> tuple[str, TokenUsage]:
         return self._summary, TokenUsage(input_tokens=3, output_tokens=2)
+
+    def answer_comment(
+        self, filename: str, diff_hunk: str, conversation: str
+    ) -> tuple[str, TokenUsage]:
+        return self._reply, TokenUsage(input_tokens=4, output_tokens=3)

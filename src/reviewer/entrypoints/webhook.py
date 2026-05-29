@@ -19,11 +19,12 @@ from typing import Any
 
 from fastapi import BackgroundTasks, FastAPI, Header, Request, Response
 
+from ..comment_reply import CommentReplyHandler
 from ..config import Settings, get_settings
 from ..logging_config import get_logger
 from ..pipeline import ReviewPipeline
 from ..queue import ReviewQueue, build_queue
-from ..service import build_pipeline
+from ..service import build_comment_handler, build_pipeline
 
 log = get_logger(__name__)
 
@@ -80,14 +81,16 @@ def create_app(
     settings: Settings | None = None,
     pipeline: ReviewPipeline | None = None,
     queue: ReviewQueue | None = None,
+    comment_handler: CommentReplyHandler | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     # If a Redis URL is configured, enqueue jobs to a durable worker; otherwise run
     # inline via background tasks. A queue may also be injected (tests).
     review_queue = queue or build_queue(settings)
-    # Allow injecting a pipeline (tests); otherwise build lazily on first use so the
-    # app can import without credentials present.
+    # Allow injecting a pipeline / comment handler (tests); otherwise build lazily on
+    # first use so the app can import without credentials present.
     state: dict[str, ReviewPipeline | None] = {"pipeline": pipeline}
+    handler_state: dict[str, CommentReplyHandler | None] = {"handler": comment_handler}
     seen = _SeenDeliveries()
 
     if not settings.github_webhook_secret.get_secret_value():
@@ -108,6 +111,14 @@ def create_app(
             return existing
         built = build_pipeline(settings)
         state["pipeline"] = built
+        return built
+
+    def get_comment_handler() -> CommentReplyHandler:
+        existing = handler_state["handler"]
+        if existing is not None:
+            return existing
+        built = build_comment_handler(settings)
+        handler_state["handler"] = built
         return built
 
     app = FastAPI(title="AI Code Reviewer", version="0.1.0")
@@ -139,7 +150,7 @@ def create_app(
         if x_github_event == "ping":
             return Response(content='{"status":"pong"}', media_type="application/json")
 
-        if x_github_event != "pull_request":
+        if x_github_event not in ("pull_request", "pull_request_review_comment"):
             return Response(content='{"status":"ignored"}', media_type="application/json")
 
         try:
@@ -147,10 +158,6 @@ def create_app(
         except json.JSONDecodeError:
             return Response(content='{"status":"bad payload"}', status_code=400,
                             media_type="application/json")
-
-        action = payload.get("action")
-        if action not in _REVIEWABLE_ACTIONS:
-            return Response(content='{"status":"skipped action"}', media_type="application/json")
 
         if x_github_delivery and seen.seen(x_github_delivery):
             log.info("webhook_duplicate_delivery", delivery=x_github_delivery)
@@ -169,6 +176,14 @@ def create_app(
             return Response(content='{"status":"invalid repository"}', status_code=400,
                             media_type="application/json")
 
+        if x_github_event == "pull_request_review_comment":
+            return _handle_review_comment(payload, owner, repo, number, background_tasks,
+                                          get_comment_handler)
+
+        action = payload.get("action")
+        if action not in _REVIEWABLE_ACTIONS:
+            return Response(content='{"status":"skipped action"}', media_type="application/json")
+
         log.info("webhook_queued", owner=owner, repo=repo, number=number, action=action)
         if review_queue is not None:
             review_queue.enqueue(owner, repo, number)
@@ -180,12 +195,51 @@ def create_app(
     return app
 
 
+def _json_response(status: str, code: int = 200) -> Response:
+    return Response(content=f'{{"status":"{status}"}}', status_code=code,
+                    media_type="application/json")
+
+
+def _handle_review_comment(
+    payload: dict[str, Any],
+    owner: str,
+    repo: str,
+    number: int,
+    background_tasks: BackgroundTasks,
+    get_comment_handler: Any,
+) -> Response:
+    """Dispatch a pull_request_review_comment 'created' event to the reply handler."""
+    if payload.get("action") != "created":
+        return _json_response("skipped action")
+    comment = payload.get("comment") or {}
+    # Loop guard: never reply to a bot's own comment.
+    if (comment.get("user") or {}).get("type") == "Bot":
+        return _json_response("skipped bot")
+    comment_id = comment.get("id")
+    if not isinstance(comment_id, int):
+        return _json_response("missing fields", 400)
+
+    log.info("comment_reply_queued", owner=owner, repo=repo, number=number, comment_id=comment_id)
+    background_tasks.add_task(_reply_safe, get_comment_handler(), owner, repo, number, comment_id)
+    return _json_response("queued", 202)
+
+
 def _run_safe(pipeline: ReviewPipeline, owner: str, repo: str, number: int) -> None:
     """Run the pipeline, logging (not raising) on failure — it's a background task."""
     try:
         pipeline.run(owner, repo, number)
     except Exception as exc:  # background task must not crash the worker
         log.error("webhook_review_failed", owner=owner, repo=repo, number=number, error=str(exc))
+
+
+def _reply_safe(
+    handler: CommentReplyHandler, owner: str, repo: str, number: int, comment_id: int
+) -> None:
+    """Run the comment reply handler, logging (not raising) on failure."""
+    try:
+        handler.handle(owner, repo, number, comment_id)
+    except Exception as exc:  # background task must not crash the worker
+        log.error("webhook_reply_failed", owner=owner, repo=repo, number=number, error=str(exc))
 
 
 app = create_app()

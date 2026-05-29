@@ -3,11 +3,15 @@ name: AI Code Review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # Let maintainers talk to the bot: comment "@ai-reviewer ..." on a review comment.
+  pull_request_review_comment:
+    types: [created]
 
-# Cancel an in-progress review when a new commit is pushed to the same PR.
+# Cancel an in-progress review when a new commit is pushed to the same PR
+# (but never cancel a comment-reply run).
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ai-review-${{ github.event.pull_request.number }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

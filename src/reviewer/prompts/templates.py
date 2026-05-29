@@ -131,3 +131,29 @@ def build_review_user_prompt(parsed: ParsedFile) -> str:
 def build_summary_prompt(title: str, body: str) -> str:
     """Build the PR-level summary prompt."""
     return _SUMMARY_TEMPLATE.format(title=title or "(no title)", body=body)
+
+
+_COMMENT_REPLY_TEMPLATE = """\
+You are `@ai-reviewer`, an AI code-review assistant. A developer is talking to you in a \
+review-comment thread on `{filename}`. Answer their latest message directly and \
+concisely (a few sentences). If they ask for a fix, provide the corrected code in a \
+fenced block. Don't restate the whole diff. Use Markdown.
+
+Diff context for this thread:
+```diff
+{diff_hunk}
+```
+
+Conversation so far (oldest first):
+{conversation}
+
+Write only your reply."""
+
+
+def build_comment_reply_prompt(filename: str, diff_hunk: str, conversation: str) -> str:
+    """Build the prompt for replying within a review-comment thread."""
+    return _COMMENT_REPLY_TEMPLATE.format(
+        filename=filename or "(unknown file)",
+        diff_hunk=diff_hunk or "(no diff context available)",
+        conversation=conversation or "(no prior messages)",
+    )

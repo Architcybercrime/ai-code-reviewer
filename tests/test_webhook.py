@@ -90,7 +90,11 @@ def test_webhook_ignores_non_pr_event():
 
 def test_webhook_skips_unreviewable_action():
     client, pipeline = _client()
-    body = json.dumps({"action": "labeled"}).encode()
+    body = json.dumps({
+        "action": "labeled",
+        "repository": {"name": "hello", "owner": {"login": "octocat"}},
+        "pull_request": {"number": 42},
+    }).encode()
     resp = client.post(
         "/webhook",
         content=body,
@@ -147,6 +151,57 @@ def test_webhook_rejects_invalid_repo_slug():
     )
     assert resp.status_code == 400
     assert pipeline.calls == []
+
+
+class FakeCommentHandler:
+    def __init__(self):
+        self.calls = []
+
+    def handle(self, owner, repo, number, comment_id):
+        self.calls.append((owner, repo, number, comment_id))
+        return True
+
+
+def test_webhook_dispatches_review_comment():
+    handler = FakeCommentHandler()
+    app = create_app(settings=_settings(), pipeline=FakePipeline(), comment_handler=handler)
+    client = TestClient(app)
+    payload = {
+        "action": "created",
+        "repository": {"name": "hello", "owner": {"login": "octocat"}},
+        "pull_request": {"number": 42},
+        "comment": {"id": 555, "body": "@ai-reviewer explain", "user": {"type": "User"}},
+    }
+    body = json.dumps(payload).encode()
+    resp = client.post(
+        "/webhook",
+        content=body,
+        headers={"X-GitHub-Event": "pull_request_review_comment",
+                 "X-Hub-Signature-256": _sign(body)},
+    )
+    assert resp.status_code == 202
+    assert handler.calls == [("octocat", "hello", 42, 555)]
+
+
+def test_webhook_skips_bot_review_comment():
+    handler = FakeCommentHandler()
+    app = create_app(settings=_settings(), pipeline=FakePipeline(), comment_handler=handler)
+    client = TestClient(app)
+    payload = {
+        "action": "created",
+        "repository": {"name": "hello", "owner": {"login": "octocat"}},
+        "pull_request": {"number": 42},
+        "comment": {"id": 9, "body": "@ai-reviewer", "user": {"type": "Bot"}},
+    }
+    body = json.dumps(payload).encode()
+    resp = client.post(
+        "/webhook",
+        content=body,
+        headers={"X-GitHub-Event": "pull_request_review_comment",
+                 "X-Hub-Signature-256": _sign(body)},
+    )
+    assert resp.json() == {"status": "skipped bot"}
+    assert handler.calls == []
 
 
 def test_webhook_ping():

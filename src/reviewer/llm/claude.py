@@ -18,7 +18,12 @@ from pydantic import ValidationError
 
 from ..config import Settings
 from ..logging_config import get_logger
-from ..prompts import build_review_system_prompt, build_review_user_prompt, build_summary_prompt
+from ..prompts import (
+    build_comment_reply_prompt,
+    build_review_system_prompt,
+    build_review_user_prompt,
+    build_summary_prompt,
+)
 from ..schemas import FileReview, ParsedFile, PullRequestContext, TokenUsage
 
 log = get_logger(__name__)
@@ -182,6 +187,24 @@ class ClaudeProvider:
             )
         except anthropic.APIError as exc:
             log.error("summary_api_error", error=str(exc))
+            return "", TokenUsage()
+
+        usage = _usage_from_response(resp.usage)
+        text = next((b.text for b in resp.content if b.type == "text"), "")
+        return text.strip(), usage
+
+    def answer_comment(
+        self, filename: str, diff_hunk: str, conversation: str
+    ) -> tuple[str, TokenUsage]:
+        prompt = build_comment_reply_prompt(filename, diff_hunk, conversation)
+        try:
+            resp = self._client.messages.create(
+                model=self._settings.model,
+                max_tokens=1024,
+                messages=[{"role": "user", "content": prompt}],
+            )
+        except anthropic.APIError as exc:
+            log.error("comment_reply_api_error", error=str(exc))
             return "", TokenUsage()
 
         usage = _usage_from_response(resp.usage)

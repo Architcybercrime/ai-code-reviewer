@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     review_drafts: bool = False
     # Read per-repo overrides from .github/ai-review.yml (off the base ref).
     use_repo_config: bool = True
+    # Mention token that triggers a conversational reply on a review comment.
+    bot_mention: str = "@ai-reviewer"
 
     # --- API resilience ---
     api_retries: int = 4

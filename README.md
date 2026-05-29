@@ -157,6 +157,16 @@ Secrets use their conventional names; everything else is prefixed `REVIEWER_`.
 
 ---
 
+### Talk to the bot
+
+Reply to any of the bot's review comments and mention it to get a contextual answer:
+
+> @ai-reviewer is there a simpler way to write this?
+
+The bot reconstructs the thread, includes the diff hunk as context, and replies inline.
+Works in both the Action (the workflow triggers on `pull_request_review_comment`) and the
+webhook deployment.
+
 ### Per-repository config (`.github/ai-review.yml`)
 
 A reviewed repo can customize the bot without touching the workflow. The file is read
