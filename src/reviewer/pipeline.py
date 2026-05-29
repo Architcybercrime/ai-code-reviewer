@@ -22,13 +22,16 @@ from .github_client import ChangedFile, GitHubClient, InlineComment
 from .llm.base import LLMProvider
 from .logging_config import get_logger
 from .path_filter import PathFilter
+from .repo_config import REPO_CONFIG_PATH, RepoConfig, load_repo_config
 from .schemas import (
     FileReview,
     ParsedFile,
     PullRequestContext,
     ReviewFinding,
     ReviewResult,
+    Severity,
     TokenUsage,
+    severity_at_least,
 )
 
 log = get_logger(__name__)
@@ -44,14 +47,24 @@ class ReviewPipeline:
         self._settings = settings
         self._github = github
         self._llm = llm
-        self._path_filter = PathFilter(settings.path_filters)
 
     def run(self, owner: str, repo: str, number: int, *, post: bool = True) -> ReviewResult:
         pr = self._github.get_pull(owner, repo, number)
+
+        if pr.is_draft and not self._settings.review_drafts:
+            log.info("skip_draft_pr", owner=owner, repo=repo, number=number)
+            return ReviewResult(summary="Skipped: pull request is a draft.")
+
+        # Resolve effective configuration: defaults from Settings, overridden by the
+        # repo's .github/ai-review.yml (read off the base ref so a PR can't weaken its
+        # own review).
+        path_filter, max_files, min_severity, instructions = self._resolve_config(pr)
+        pr.extra_instructions = instructions
+
         files = self._github.list_files(owner, repo, number)
         log.info("review_started", owner=owner, repo=repo, number=number, files=len(files))
 
-        parsed_files, skipped = self._select_files(files)
+        parsed_files, skipped = self._select_files(files, path_filter, max_files)
 
         if not parsed_files:
             result = ReviewResult(summary="No reviewable changes found.", skipped_files=skipped)
@@ -60,6 +73,9 @@ class ReviewPipeline:
             return result
 
         file_reviews, usage = self._review_concurrently(pr, parsed_files)
+
+        if min_severity is not None:
+            file_reviews = self._apply_severity_threshold(file_reviews, min_severity)
 
         parsed_by_name = {p.filename: p for p in parsed_files}
         comments, posted_reviews = self._build_comments(file_reviews, parsed_by_name, owner, repo, number)
@@ -89,17 +105,51 @@ class ReviewPipeline:
         )
         return result
 
+    # -- config ------------------------------------------------------------
+
+    def _resolve_config(
+        self, pr: PullRequestContext
+    ) -> tuple[PathFilter, int, Severity | None, str]:
+        """Merge Settings defaults with the repo's .github/ai-review.yml (base ref)."""
+        repo_cfg = RepoConfig()
+        if self._settings.use_repo_config:
+            try:
+                text = self._github.get_file_text(
+                    pr.owner, pr.repo, REPO_CONFIG_PATH, pr.base_sha
+                )
+                repo_cfg = load_repo_config(text)
+            except Exception as exc:  # config is best-effort; never block a review
+                log.warning("repo_config_fetch_failed", error=str(exc))
+
+        path_filters = repo_cfg.path_filters or self._settings.path_filters
+        max_files = repo_cfg.max_files if repo_cfg.max_files is not None else self._settings.max_files
+        min_sev_str = repo_cfg.min_severity or self._settings.min_severity
+        min_severity = Severity(min_sev_str) if min_sev_str else None
+        instructions = repo_cfg.instructions or ""
+        return PathFilter(path_filters), max_files, min_severity, instructions
+
+    def _apply_severity_threshold(
+        self, file_reviews: list[FileReview], threshold: Severity
+    ) -> list[FileReview]:
+        out: list[FileReview] = []
+        for fr in file_reviews:
+            kept = [f for f in fr.findings if severity_at_least(f.severity, threshold)]
+            out.append(FileReview(filename=fr.filename, summary=fr.summary, findings=kept))
+        return out
+
     # -- stages ------------------------------------------------------------
 
-    def _select_files(self, files: list[ChangedFile]) -> tuple[list[ParsedFile], list[str]]:
+    def _select_files(
+        self, files: list[ChangedFile], path_filter: PathFilter, max_files: int
+    ) -> tuple[list[ParsedFile], list[str]]:
         parsed_files: list[ParsedFile] = []
-        skipped: list[str] = [f.filename for f in files if not self._path_filter.check(f.filename)]
-        eligible = [f for f in files if self._path_filter.check(f.filename)]
+        skipped: list[str] = [f.filename for f in files if not path_filter.check(f.filename)]
+        eligible = [f for f in files if path_filter.check(f.filename)]
 
-        if self._settings.max_files > 0 and len(eligible) > self._settings.max_files:
-            log.warning("too_many_files", eligible=len(eligible), max_files=self._settings.max_files)
-            skipped.extend(f.filename for f in eligible[self._settings.max_files :])
-            eligible = eligible[: self._settings.max_files]
+        if max_files > 0 and len(eligible) > max_files:
+            log.warning("too_many_files", eligible=len(eligible), max_files=max_files)
+            skipped.extend(f.filename for f in eligible[max_files:])
+            eligible = eligible[:max_files]
 
         for f in eligible:
             parsed = parse_file_patch(

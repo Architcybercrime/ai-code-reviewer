@@ -91,6 +91,7 @@ class GitHubClient:
             description=data.get("body") or "",
             base_sha=data["base"]["sha"],
             head_sha=data["head"]["sha"],
+            is_draft=bool(data.get("draft", False)),
         )
 
     def list_files(self, owner: str, repo: str, number: int) -> list[ChangedFile]:
@@ -109,6 +110,20 @@ class GitHubClient:
         """Existing inline review-comment bodies (for dedup)."""
         raw = self._paginate(f"/repos/{owner}/{repo}/pulls/{number}/comments")
         return [c.get("body", "") for c in raw]
+
+    def get_file_text(self, owner: str, repo: str, path: str, ref: str) -> str | None:
+        """Return a file's raw text at a ref, or None if it doesn't exist (404)."""
+        headers = {**self._headers, "Accept": "application/vnd.github.raw+json"}
+        resp = self._client.get(
+            f"{self._base_url}/repos/{owner}/{repo}/contents/{path}",
+            headers=headers,
+            params={"ref": ref},
+        )
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            raise GitHubError(f"get contents {path} -> {resp.status_code}: {resp.text}")
+        return resp.text
 
     # -- write -------------------------------------------------------------
 
@@ -135,8 +150,40 @@ class GitHubClient:
             headers=self._headers,
             json=payload,
         )
+        # A single comment on a line GitHub considers outside the diff makes the whole
+        # batched review 422. Don't lose every comment — fall back to posting each one
+        # individually and skip only the offending ones.
+        if resp.status_code == 422 and comments:
+            log.warning("review_batch_rejected_falling_back", detail=resp.text[:200])
+            self._post_comments_individually(owner, repo, number, head_sha, comments)
+            return
         if resp.status_code >= 400:
             raise GitHubError(f"create review -> {resp.status_code}: {resp.text}")
+
+    def _post_comments_individually(
+        self,
+        owner: str,
+        repo: str,
+        number: int,
+        head_sha: str,
+        comments: list[InlineComment],
+    ) -> None:
+        """Best-effort per-comment posting; skips comments GitHub rejects."""
+        posted = 0
+        for c in comments:
+            payload = {**self._comment_payload(c), "commit_id": head_sha}
+            resp = self._client.post(
+                f"{self._base_url}/repos/{owner}/{repo}/pulls/{number}/comments",
+                headers=self._headers,
+                json=payload,
+            )
+            if resp.status_code >= 400:
+                log.warning(
+                    "inline_comment_rejected", path=c.path, line=c.line, status=resp.status_code
+                )
+                continue
+            posted += 1
+        log.info("inline_comments_posted_individually", posted=posted, total=len(comments))
 
     @staticmethod
     def _comment_payload(c: InlineComment) -> dict[str, Any]:

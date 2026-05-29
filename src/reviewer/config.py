@@ -81,6 +81,13 @@ class Settings(BaseSettings):
     concurrency: int = 4
     post_lgtm: bool = False
     path_filters: list[str] = Field(default_factory=lambda: list(DEFAULT_PATH_FILTERS))
+    # Only post findings at or above this severity ("" = no threshold).
+    # One of: "", critical, major, minor, suggestion.
+    min_severity: str = ""
+    # Whether to review PRs still in the draft state.
+    review_drafts: bool = False
+    # Read per-repo overrides from .github/ai-review.yml (off the base ref).
+    use_repo_config: bool = True
 
     # --- API resilience ---
     api_retries: int = 4
@@ -108,6 +115,14 @@ class Settings(BaseSettings):
         allowed = {"low", "medium", "high", "max"}
         if v not in allowed:
             raise ValueError(f"effort must be one of {sorted(allowed)}")
+        return v
+
+    @field_validator("min_severity")
+    @classmethod
+    def _validate_min_severity(cls, v: str) -> str:
+        allowed = {"", "critical", "major", "minor", "suggestion"}
+        if v not in allowed:
+            raise ValueError(f"min_severity must be one of {sorted(allowed)}")
         return v
 
     @field_validator("concurrency", "api_retries")

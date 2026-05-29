@@ -119,3 +119,46 @@ def test_error_raised_on_4xx():
 
     with pytest.raises(GitHubError):
         make_client(handler).get_pull("o", "r", 3)
+
+
+def test_post_review_falls_back_to_individual_on_422():
+    individual_posts = []
+
+    def handler(request):
+        url = str(request.url)
+        if url.endswith("/reviews"):
+            return httpx.Response(422, text="line must be part of the diff")
+        # Individual comment endpoint: reject the second one, accept the rest.
+        body = json.loads(request.content)
+        individual_posts.append(body)
+        if body["line"] == 99:
+            return httpx.Response(422, text="bad line")
+        return httpx.Response(201, json={"id": 1})
+
+    client = make_client(handler)
+    client.post_review(
+        "o", "r", 3, "head1",
+        comments=[
+            InlineComment(path="a.py", line=10, body="ok"),
+            InlineComment(path="a.py", line=99, body="bad line"),
+        ],
+    )
+    # Both attempted individually; the bad one is skipped, not fatal.
+    assert len(individual_posts) == 2
+    assert all(p["commit_id"] == "head1" for p in individual_posts)
+
+
+def test_get_file_text_returns_none_on_404():
+    def handler(request):
+        return httpx.Response(404, text="missing")
+
+    assert make_client(handler).get_file_text("o", "r", ".github/ai-review.yml", "base") is None
+
+
+def test_get_file_text_returns_raw():
+    def handler(request):
+        assert request.headers["Accept"] == "application/vnd.github.raw+json"
+        return httpx.Response(200, text="min_severity: major")
+
+    text = make_client(handler).get_file_text("o", "r", ".github/ai-review.yml", "base")
+    assert text == "min_severity: major"

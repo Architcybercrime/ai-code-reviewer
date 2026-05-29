@@ -108,6 +108,11 @@ def build_review_system_prompt(pr: PullRequestContext, pr_summary: str = "") -> 
     summary_block = ""
     if pr_summary.strip():
         summary_block = f"\nReview summary so far:\n{pr_summary.strip()}\n"
+    if pr.extra_instructions.strip():
+        summary_block += (
+            "\nProject-specific review instructions (from .github/ai-review.yml):\n"
+            f"{pr.extra_instructions.strip()}\n"
+        )
     return _SYSTEM_TEMPLATE.format(
         title=pr.title or "(no title)",
         description=(pr.description or "(no description provided)").strip(),

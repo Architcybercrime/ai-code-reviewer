@@ -157,6 +157,25 @@ Secrets use their conventional names; everything else is prefixed `REVIEWER_`.
 
 ---
 
+### Per-repository config (`.github/ai-review.yml`)
+
+A reviewed repo can customize the bot without touching the workflow. The file is read
+from the PR's **base** branch (so a PR can't weaken the review of itself):
+
+```yaml
+# .github/ai-review.yml
+min_severity: major        # drop findings below this severity
+max_files: 40
+instructions: |
+  This is a payments service. Pay extra attention to money rounding,
+  idempotency keys, and PII in logs.
+path_filters:
+  - "src/**/*.py"
+  - "!**/migrations/**"
+```
+
+Drafts are skipped by default (set `REVIEWER_REVIEW_DRAFTS=true` to review them).
+
 ## Evaluation
 
 The eval harness scores the reviewer against a golden dataset of diffs with expected

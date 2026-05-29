@@ -24,6 +24,20 @@ class Severity(str, Enum):
     SUGGESTION = "suggestion"
 
 
+#: Severity ordering (low -> high) for threshold comparisons.
+SEVERITY_ORDER: dict[Severity, int] = {
+    Severity.SUGGESTION: 0,
+    Severity.MINOR: 1,
+    Severity.MAJOR: 2,
+    Severity.CRITICAL: 3,
+}
+
+
+def severity_at_least(value: Severity, threshold: Severity) -> bool:
+    """True if ``value`` is as severe as (or more severe than) ``threshold``."""
+    return SEVERITY_ORDER[value] >= SEVERITY_ORDER[threshold]
+
+
 class Category(str, Enum):
     """The kind of issue, used for filtering and evaluation metrics."""
 
@@ -108,6 +122,10 @@ class PullRequestContext(BaseModel):
     description: str = ""
     base_sha: str
     head_sha: str
+    is_draft: bool = False
+    # Extra reviewer guidance from the repo's .github/ai-review.yml, injected into
+    # the system prompt for this run.
+    extra_instructions: str = ""
 
 
 class DiffLine(BaseModel):

@@ -15,16 +15,18 @@ PATCH = """@@ -1,2 +1,4 @@
 class FakeGitHub:
     """In-memory GitHub double capturing posted artifacts."""
 
-    def __init__(self, files, existing_bodies=None):
+    def __init__(self, files, existing_bodies=None, repo_config=None, is_draft=False):
         self._files = files
         self._existing = existing_bodies or []
+        self._repo_config = repo_config
+        self._is_draft = is_draft
         self.posted_comments = None
         self.summary_body = None
 
     def get_pull(self, owner, repo, number):
         return PullRequestContext(
             owner=owner, repo=repo, number=number, title="t", description="d",
-            base_sha="b", head_sha="h",
+            base_sha="b", head_sha="h", is_draft=self._is_draft,
         )
 
     def list_files(self, owner, repo, number):
@@ -32,6 +34,9 @@ class FakeGitHub:
 
     def list_review_comment_bodies(self, owner, repo, number):
         return self._existing
+
+    def get_file_text(self, owner, repo, path, ref):
+        return self._repo_config
 
     def post_review(self, owner, repo, number, head_sha, comments, body=""):
         self.posted_comments = comments
@@ -130,3 +135,48 @@ def test_pipeline_drops_unanchored_findings():
 
     result = ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
     assert result.total_findings == 0
+
+
+def test_pipeline_skips_draft_pr():
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    gh = FakeGitHub(files, is_draft=True)
+    llm = FakeLLM(reviews={"calc.py": FileReview(filename="calc.py", findings=[_finding()])})
+
+    result = ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+    assert "draft" in result.summary.lower()
+    assert llm.reviewed == []
+    assert gh.posted_comments is None
+
+
+def test_pipeline_min_severity_via_settings():
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    # A MINOR finding should be dropped when the threshold is MAJOR.
+    minor = ReviewFinding(
+        line=2, severity=Severity.MINOR, category=Category.STYLE, title="nit", body="x"
+    )
+    gh = FakeGitHub(files)
+    llm = FakeLLM(reviews={"calc.py": FileReview(filename="calc.py", findings=[minor])})
+    settings = Settings(ANTHROPIC_API_KEY="k", GITHUB_TOKEN="t", min_severity="major")
+
+    result = ReviewPipeline(settings, gh, llm).run("o", "r", 1)
+    assert result.total_findings == 0
+
+
+def test_pipeline_repo_config_overrides(monkeypatch):
+    files = [ChangedFile(filename="calc.py", patch=PATCH, status="modified")]
+    repo_yaml = "min_severity: critical\ninstructions: focus on security\n"
+    gh = FakeGitHub(files, repo_config=repo_yaml)
+    major = _finding()  # MAJOR -> dropped by a CRITICAL threshold from repo config
+
+    captured = {}
+
+    class CapturingLLM(FakeLLM):
+        def review_file(self, pr, parsed):
+            captured["instructions"] = pr.extra_instructions
+            return super().review_file(pr, parsed)
+
+    llm = CapturingLLM(reviews={"calc.py": FileReview(filename="calc.py", findings=[major])})
+    result = ReviewPipeline(_settings(), gh, llm).run("o", "r", 1)
+
+    assert result.total_findings == 0  # repo config raised threshold to critical
+    assert captured["instructions"] == "focus on security"
