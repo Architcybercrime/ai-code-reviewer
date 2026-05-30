@@ -16,8 +16,8 @@ dependencies = [
     # output_config (structured outputs) + adaptive thinking require a recent SDK.
     "anthropic>=0.69.0",
     "unidiff>=0.7.5",
-    "pydantic>=2.9.0",
-    "pydantic-settings>=2.6.0",
+    "pydantic>=2.13.4",
+    "pydantic-settings>=2.14.1",
     "structlog>=24.4.0",
     "PyYAML>=6.0.2",
     "fastapi>=0.115.0",
