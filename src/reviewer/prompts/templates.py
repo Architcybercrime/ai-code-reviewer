@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from ..schemas import ParsedFile, PullRequestContext
 
-PROMPT_VERSION = "2026-05-28.1"
+PROMPT_VERSION = "2026-05-30.1"
 
 _SYSTEM_TEMPLATE = """\
 You are a meticulous senior software engineer performing a pull-request code review.

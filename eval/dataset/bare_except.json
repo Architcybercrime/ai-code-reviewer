@@ -1,0 +1,11 @@
+{
+  "name": "bare_except",
+  "language": "python",
+  "filename": "app/parse.py",
+  "pr_title": "Make parse tolerant",
+  "pr_description": "Avoid crashes when input is not an int.",
+  "patch": "@@ -1,2 +1,5 @@\n def parse(x):\n-    return int(x)\n+    try:\n+        return int(x)\n+    except:\n+        return None",
+  "expected": [
+    { "line": 4, "category": "maintainability", "label": "Bare except swallows all errors" }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "nested_loop_perf",
+  "language": "python",
+  "filename": "app/common.py",
+  "pr_title": "Compute common elements",
+  "pr_description": "Returns items that appear in both lists.",
+  "patch": "@@ -1,3 +1,6 @@\n def common(a, b):\n     result = []\n-    return result\n+    for x in a:\n+        if x in b:\n+            result.append(x)\n+    return result",
+  "expected": [
+    { "line": 4, "category": "performance", "label": "O(n*m) — convert b to a set for O(1) lookup" }
+  ]
+}

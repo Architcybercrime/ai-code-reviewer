@@ -85,7 +85,7 @@ def format_summary_comment(
             summary_markdown.strip() or "_No summary produced._",
             "---",
             footer,
-            "_Reviewed by [ai-code-reviewer](https://github.com/architagrawal/ai-code-reviewer) "
+            "_Reviewed by [ai-code-reviewer](https://github.com/Architcybercrime/ai-code-reviewer) "
             "powered by Claude._",
         ]
     )

@@ -7,7 +7,10 @@ It posts inline review comments and a PR summary, runs as a **GitHub Action** *o
 > Rebuilt and hardened from the TypeScript `openai-pr-reviewer` reference, with a focus
 > on fewer faults, lower token cost, and a full MLOps lifecycle.
 
-[![CI](https://github.com/architagrawal/ai-code-reviewer/actions/workflows/ci.yml/badge.svg)](https://github.com/architagrawal/ai-code-reviewer/actions/workflows/ci.yml)
+[![CI](https://github.com/Architcybercrime/ai-code-reviewer/actions/workflows/ci.yml/badge.svg)](https://github.com/Architcybercrime/ai-code-reviewer/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/Architcybercrime/ai-code-reviewer/actions/workflows/codeql.yml/badge.svg)](https://github.com/Architcybercrime/ai-code-reviewer/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](pyproject.toml)
 
 ---
 

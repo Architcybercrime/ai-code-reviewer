@@ -48,6 +48,10 @@ def test_dataset_loads_and_lines_are_commentable():
         "index_out_of_range",
         "hardcoded_secret",
         "clean_formatting",
+        "bare_except",
+        "js_null_deref",
+        "nested_loop_perf",
+        "go_error_discarded",
     }
     # Every expected line must be a valid commentable line in its patch — this
     # guards the hand-crafted golden data against drift.
